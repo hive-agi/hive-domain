@@ -1,14 +1,16 @@
 (ns hive-domain.readme-test
-  "Keeps the texts for new readers true. In README.md and the README files under
-   examples/ an HTML comment right before a code block says where the block
-   comes from:
+  "Keeps the texts for new readers true. In README.md, in doc/tutorial.md and in
+   the README files under examples/ an HTML comment right before a code block says
+   where the block comes from:
 
      <!-- source: FILE -->        the block is a part of FILE, word for word
      <!-- output: NAMESPACE -->   the block is what `NAMESPACE/-main` prints
      <!-- part of output: NS -->  the block is a part of what it prints
      <!-- program: NAME -->       the block is a whole program with a `-main`
      <!-- output of NAME -->      the block is what program NAME prints
-     <!-- prove: ... -->          compared by `examples-box-office-prove-test`
+     <!-- emit: ... -->           compared by `examples-order-test`
+     <!-- prove: ... -->          compared by `examples-box-office-prove-test` and
+                                  `examples-order-prove-test`
 
    Relative links must name a file that exists."
   (:require [clojure.java.io :as io]
@@ -21,10 +23,10 @@
 
 (def documents
   "The texts this test reads."
-  ["README.md" "examples/README.md" "examples/box-office/README.md"])
+  ["README.md" "doc/tutorial.md" "examples/README.md" "examples/box-office/README.md"])
 
 (def ^:private marked-block
-  #"(?m)^<!-- (source|part of output|output of|output|program|prove):? ([^\n]+?) -->\n```\w*\n((?s:.*?))^```$")
+  #"(?m)^<!-- (source|part of output|output of|output|program|prove|emit):? ([^\n]+?) -->\n```\w*\n((?s:.*?))^```$")
 
 (defn blocks
   "The marked code blocks of the text file `path`, in order, as
@@ -72,15 +74,15 @@
     (is (= 1 (count shown)) (str path " shows one output of " subject))
     (is (= (printed-by-program text) (:text (first shown))) (str path ", " subject))))
 
-(deftest the-repair-the-readme-names-repairs-the-program
-  (let [program (:text (first (of-kind "README.md" "program")))
+(deftest the-repair-the-tutorial-names-repairs-the-program
+  (let [program (:text (first (of-kind "doc/tutorial.md" "program")))
         repaired (str/replace program "(- price coupon)" "(max 0 (- price coupon))")]
     (is (not= program repaired))
     (is (= "231 baskets, 0 break the law\n" (printed-by-program repaired)))
-    (is (str/includes? (slurp "README.md") "`231 baskets, 0 break the law`"))))
+    (is (str/includes? (slurp "doc/tutorial.md") "`231 baskets, 0 break the law`"))))
 
 (deftest the-shown-deps-name-the-versions-this-repository-runs
-  (let [shown (->> (of-kind "README.md" "prove")
+  (let [shown (->> (of-kind "doc/tutorial.md" "prove")
                    (filter #(= "the deps.edn" (:subject %)))
                    first :text edn/read-string)
         aliases (:aliases (edn/read-string (slurp "deps.edn")))
@@ -94,7 +96,8 @@
       (is (= (count (re-seq #"(?m)^<!-- " (slurp path)))
              (count (blocks path)))
           path))
-    (is (<= 5 (count (blocks "README.md"))))))
+    (is (<= 5 (count (blocks "README.md"))))
+    (is (<= 5 (count (blocks "doc/tutorial.md"))))))
 
 (deftest every-relative-link-names-a-file
   (doseq [path (into documents ["doc/reference.md" "CHANGELOG.md"])

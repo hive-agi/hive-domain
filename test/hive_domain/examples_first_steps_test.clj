@@ -106,7 +106,7 @@
     (is (= :unproven (status before example-evidence/law)))
     (is (= :tested (status after example-evidence/law)))
     (is (= :unproven (status after :tickets/seats-add-up)))
-    ;; README, Limits: `prove` is OK with an open law only beside another one
+    ;; doc/tutorial.md, Limits: `prove` is OK with an open law only beside another one
     (is (= :nothing-established (evidence/run-verdict before)))
     (is (= :verified (evidence/run-verdict after)))
     (testing "a function that breaks the law gives no run to record"
@@ -143,7 +143,7 @@
                      :guard [:< n end] :updates {:n [:+ n 1]}}}}}}))
 
 (deftest the-limits-of-check-that-the-readme-names
-  ;; When one of these fails, `check` became better: change the README.
+  ;; When one of these fails, `check` became better: change doc/tutorial.md.
   (testing "an invariant that a reachable state breaks"
     (let [spec (-> (example-evidence/box-office)
                    (assoc-in [:laws :tickets/never-sold-out]

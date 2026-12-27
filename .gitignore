@@ -15,6 +15,10 @@ local.deps.edn
 # quint writes its Apalache server output beside the model it ran.
 **/_apalache-out/
 
-# What `prove` writes for the example examples/box-office.
-/examples/box-office/src/*.evidence.edn
-/examples/box-office/src/certificates/
+# What `prove` writes for the examples box-office and order.
+/examples/*/src/*.evidence.edn
+/examples/*/src/certificates/
+
+# Editor settings that `gen` writes beside a module.
+/examples/*/.clj-kondo/
+/examples/*/.lsp/

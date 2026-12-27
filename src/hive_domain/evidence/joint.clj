@@ -11,15 +11,19 @@
             [hive-domain.proof :as proof]
             [clojure.string :as str]
             [hive-domain.declared :as declared]
-            [hive-domain.premise :as premise]))
+            [hive-domain.premise :as premise]
+            [hive-domain.lower.obligation-id :as oid]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
 
 (defn- claim
+  "What the row of one invariant claims. Only obligations of this invariant on
+   this machine count for it."
   [bundle machine-id invariant-id {:keys [obligations]}]
   (let [certificates (map #(get-in bundle [:certificates %]) obligations)]
     {:proven? (and (boolean (seq obligations))
+                   (every? #(oid/owned-by? % :inductive machine-id invariant-id) obligations)
                    (every? some? certificates)
                    (= :proven (get-in bundle [:inductive machine-id invariant-id :status])))
      :assumes (induction/assumed (map :assumes certificates))}))
@@ -36,10 +40,10 @@
 
 (defn- law-claims
   "Machine id -> the laws of a normalized `spec` as `lower.inductive` reads
-   them for that machine, the vacuous ones marked as compilation marks them."
-  [spec]
-  (let [claims (update-vals (:laws spec) #(assoc (declared/claim %) :kind (:kind %)))
-        premises (premise/report spec)]
+   them for that machine, those `premises` finds vacuous marked as compilation
+   marks them."
+  [spec premises]
+  (let [claims (update-vals (:laws spec) #(assoc (declared/claim %) :kind (:kind %)))]
     #(premise/marked premises % claims)))
 
 (defn- obligation-count
@@ -56,10 +60,11 @@
    `{:path :claimed :supported}`: fewer or other obligations than the
    transitions and inputs of `spec` give, an obligation without a certificate, a
    certificate for another theorem, or one whose record of the invariants it
-   assumed is not what that theorem assumes."
-  [spec bundle]
+   assumed is not what that theorem assumes. `premises` is a delay of the
+   spec's `hive-domain.premise/report`."
+  [spec premises bundle]
   (vec
-   (for [claims-on [(delay (law-claims spec))]
+   (for [claims-on [(delay (law-claims spec @premises))]
          [machine-id {:keys [invariants]}] (:machines bundle)
          :let [stamped (into #{} (keep (fn [[id entry]]
                                          (when (= :proven (:status entry)) id)))

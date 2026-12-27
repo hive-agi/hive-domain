@@ -43,6 +43,7 @@ namespaces=(
   hive-domain.joint-induction-test
   hive-domain.inductive-fragment-test
   hive-domain.obligation-id-test
+  hive-domain.evidence-ownership-test
   hive-domain.typed-lowering-test
   hive-domain.own-registry-test
   hive-domain.compat-ansatz-live-test

@@ -1,0 +1,3 @@
+# Written by hive-domain from examples/order/proto/order/v1/order.proto.
+/examples/order/src/order.cljc linguist-generated=true
+/examples/order/generated/** linguist-generated=true

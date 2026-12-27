@@ -1,7 +1,7 @@
 (ns hive-domain.examples-box-office-prove-test
   "The `prove` task on `examples/box-office`, with the real kernel and the real
    model checker. It runs on a copy, so the example directory stays clean. The
-   blocks its README and the main README mark with `prove: ...` must be what the
+   blocks its README and doc/tutorial.md mark with `prove: ...` must be what the
    runs say. Needs the aliases :test, :test-tla, :test-kernel and :recife-test
    and a directory classes/; a missing tool is a failure here, never a skip."
   (:require [clojure.java.io :as io]
@@ -82,8 +82,8 @@
       (is (= summary lines)))))
 
 (deftest ^:kernel a-false-law-of-an-operation-stays-open
-  ;; The README says so under Limits. When this fails, `prove` became stricter:
-  ;; change the README.
+  ;; doc/tutorial.md says so under Limits. When this fails, `prove` became
+  ;; stricter: change the tutorial.
   (let [{:keys [exit summary]}
         (proved #(str/replace-first
                   % "[:* [:get [:var :input] :seats] [:get [:var :input] :price]]"
@@ -92,9 +92,9 @@
     (is (= "total-is-seats-times-price: unproven, no evidence" (last summary)))))
 
 (defn- shop
-  "Run `prove` on a project `shop` made of the blocks of the main README, the
+  "Run `prove` on a project `shop` made of the blocks of doc/tutorial.md, the
    source of the till going through `edit`. Answers `{:exit :lines :bundle}`, the
-   path of the project written as the README writes it."
+   path of the project written as the tutorial writes it."
   [edit]
   (let [root (.toFile (Files/createTempDirectory "hive-domain-shop"
                                                  (make-array FileAttribute 0)))
@@ -109,7 +109,7 @@
                     (str/split-lines output))
        :bundle (evidence/read (io/file project "src" "shop.evidence.edn"))})))
 
-(deftest ^:kernel the-till-of-the-readme-is-proven
+(deftest ^:kernel the-till-of-the-tutorial-is-proven
   (let [{:keys [exit lines bundle]} (shop identity)]
     (is (= 0 exit))
     (is (= (first (shown "the end of the till run")) (vec (take-last 2 lines))))

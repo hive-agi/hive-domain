@@ -77,7 +77,11 @@ short view shows where the law breaks:
 <!-- prove: the summary with the false law -->
 ```text
 never-sold-out: failed, broken after 5 steps, in {:free 0, :sold 5}
-seats-add-up: proven, 2 proofs checked by the kernel
+seats-add-up: model-checked, holds in the model, 6 states visited
 sold-out-in-the-end: model-checked, holds in the model, 6 states visited
 total-is-seats-times-price: unproven, no evidence
 ```
+
+`seats-add-up` is no longer `proven`. The proof of one law may assume the other laws
+of the machine, so it counts only when those are proven too. A false law beside it
+takes the proof away.
