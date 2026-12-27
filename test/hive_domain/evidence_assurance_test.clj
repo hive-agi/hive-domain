@@ -232,7 +232,8 @@
           proven? (= :proven reached)
           b (if proven?
               (evidence/bundle (assoc (domain/compile-domain domain)
-                                      :proofs {:tank/low {:status :proven
+                                      :proofs {:tank/low {:law :tank/low
+                                                          :status :proven
                                                           :verified? true
                                                           :certificate {:prop '(= Int 1 1)}}})
                                {:module "tank"})

@@ -29,7 +29,8 @@
             [malli.core :as m]
             [hive-domain.evidence.joint :as joint]
             [hive-domain.lower.version :as version]
-            [hive-domain.premise :as premise])
+            [hive-domain.premise :as premise]
+            [hive-domain.evidence.ownership :as ownership])
   (:import [java.security MessageDigest]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -377,12 +378,6 @@
 ;; Recomputing a status from bundle data
 ;; -----------------------------------------------------------------------------
 
-(defn- certified?
-  "True when every id in `ids` has a certificate in `bundle`, and there is at
-   least one."
-  [bundle ids]
-  (boolean (and (seq ids) (every? #(contains? (:certificates bundle) %) ids))))
-
 (defn- model-checked?
   [bundle law-id {:keys [machine distinct-states]}]
   (let [run (some-> (get-in bundle [:model-checks machine]) (covering law-id))]
@@ -395,19 +390,22 @@
 (defn- supported-status
   "The strongest status the data of `entry` supports in `bundle`. `subject` is
    `{:law-id :machine-id :kind}`: the law the entry is about, its machine (set
-   for a machine entry) and its kind. A machine invariant is `:proven` only
-   together with every invariant its certificates assume (`joint/established`).
-   A `:failed` entry is supported by a violated model-check result naming the
-   law."
+   for a machine entry) and its kind. What a certificate discharges depends on
+   the kind, so without one nothing is `:proven`. Only a plain law can lack it:
+   its kind is read from the row, where `:kind` is optional, while a machine
+   entry has the kind of its bucket. A plain law is `:proven` only by the
+   certificate under its own id (`ownership/owned?`). A machine invariant is
+   `:proven` only together with every invariant its certificates assume
+   (`joint/established`). A `:failed` entry is supported by a violated
+   model-check result naming the law."
   [bundle {:keys [law-id machine-id kind]} entry]
   (let [bundle (cond-> bundle
                  machine-id (update :model-checks select-keys [machine-id]))
-        proven? (boolean
-                 (and (not (liveness-kinds kind))
-                      (if machine-id
-                        (contains? (joint/established bundle machine-id) law-id)
-                        (and (some? (:certificate entry))
-                             (certified? bundle [(:certificate entry)])))))]
+        proven? (and (some? kind)
+                     (not (liveness-kinds kind))
+                     (if machine-id
+                       (contains? (joint/established bundle machine-id) law-id)
+                       (ownership/owned? bundle law-id entry)))]
     (status-of {:failed? (some? (refutation (:model-checks bundle) law-id))
                 :proven? proven?
                 :model-checked? (some->> (:model-checked entry)
@@ -448,12 +446,16 @@
    is supported only by a certificate (`:proven`), a model-check verdict
    (`:model-checked`, `:failed`) or seeds (`:tested`) stored in the bundle. A
    `:proven` entry whose obligation has no certificate under `:certificates`
-   is reported as unsupported.
-
-   This reads the bundle alone: no spec, no lowering version, no kernel. It
-   believes the `:assumes` of a certificate, the `:obligations` of an entry and
-   the place of each certificate, so an emptied or cut list and a swapped
-   certificate pass. `declaration-mismatches` compares them with a spec."
+   is reported as unsupported, and so is a `:proven` plain law whose row has no
+   `:kind`. A machine row is read with the kind of its bucket, whatever its own
+   `:kind` says. This reads the bundle alone: no spec, no lowering version, no
+   kernel. A row may only name certificates of its own subject, but what stands
+   in them is believed: the `:prop`, the `:assumes`, and that an entry lists all
+   its `:obligations`. The `:kind` of a plain law is believed too: a row that
+   says `:invariant` where the spec declares a `:liveness` law cannot be seen
+   here. So an edited or copied certificate, a cut list and a liveness law
+   relabelled as an invariant pass. `declaration-mismatches` compares them with
+   a spec."
   [bundle]
   (vec (for [[path law-id machine-id kind entry] (entries bundle)
              :let [supported (supported-status bundle
@@ -466,13 +468,18 @@
 (defn declaration-mismatches
   "What `bundle` says that the DomainSpec `spec` does not support, as
    `{:path :claimed :supported}`: an `:expected` record that differs
-   (`expectation-mismatches`), and a `:proven` machine invariant whose
-   certificates are not those of the obligations `spec` declares, their record
-   of the invariants they assume included (`joint/mismatches`). `audit` reads
-   the bundle alone and has to believe that record."
+   (`expectation-mismatches`), a row that is not a subject of `spec` or is
+   missing or of another kind, a `:proven` law whose certificate does not state
+   that law (both `ownership/mismatches`), and a `:proven` machine invariant
+   whose certificates are not those of the obligations `spec` declares, their
+   record of the invariants they assume included (`joint/mismatches`). `audit`
+   reads the bundle alone and has to believe that record."
   [spec bundle]
-  (let [spec (domain/normalize spec)]
-    (into (expectation-mismatches spec bundle) (joint/mismatches spec bundle))))
+  (let [spec (domain/normalize spec)
+        premises (delay (premise/report spec))]
+    (-> (expectation-mismatches spec bundle)
+        (into (ownership/mismatches spec premises bundle))
+        (into (joint/mismatches spec premises bundle)))))
 
 ;; -----------------------------------------------------------------------------
 ;; Required assurance against the level reached
@@ -703,8 +710,10 @@
        (assoc :refusal (select-keys refusal [:reason :states :moves]))))))
 
 (defn- proven-result?
-  [result]
-  (boolean (and (= :proven (:status result)) (true? (:verified? result))
+  "True when `result` is a kernel-checked proof of the obligation `id` itself."
+  [id result]
+  (boolean (and (= id (:law result))
+                (= :proven (:status result)) (true? (:verified? result))
                 (some? (:certificate result)))))
 
 (defn- error-reason
@@ -728,7 +737,7 @@
         refuted (refuted-part model-checks id)
         errored (error-reason [result])
         entry (cond-> {:kind kind}
-                (and (not (liveness-kinds kind)) (proven-result? result))
+                (and (not (liveness-kinds kind)) (proven-result? id result))
                 (assoc :certificate id)
                 checked (assoc :model-checked checked)
                 tested (assoc :tested tested)
@@ -757,7 +766,7 @@
         ids (obligation-ids artifact machine-id invariant-id)
         inductive? (and (= :proven (:status report))
                         (seq ids)
-                        (every? #(proven-result? (get-in artifact [:proofs %]))
+                        (every? #(proven-result? % (get-in artifact [:proofs %]))
                                 ids))
         checked (model-check-ref model-checks invariant-id)
         tested (tested-ref tests invariant-id)
@@ -968,12 +977,15 @@
    the report is recomputed from it, and a bundle that is not `:current` for
    that spec answers `:assurance-stale` before any row is read.
 
-   Without `spec` the bundle is judged by itself, so a forged one can pass: the
-   invariants a certificate says it `:assumes` (emptied or cut), an entry's list
-   of `:obligations` (cut) and which certificate stands under which obligation
-   (swapped) are believed. With `spec` they are compared with the declaration.
-   No certificate is checked either way: rule on a bundle read from a file with
-   `verify`."
+   TRUST: this is for a bundle the same process has just built. No certificate
+   is checked, so it never says that an imported bundle is proven: a bundle read
+   from a file, or received, needs `verify`, which replays every certificate
+   through the kernel. Without `spec` the bundle is also judged by itself: what
+   a certificate states (`:prop`) and `:assumes`, an entry's list of
+   `:obligations`, and the `:kind` of a plain law are believed (a plain law
+   whose row has no kind is never `:proven`; a liveness law relabelled as an
+   invariant is not seen). With `spec` they are compared with the declaration,
+   and a forged certificate that states the right theorem still passes."
   ([bundle] (run-verdict nil bundle))
   ([spec bundle]
    (let [spec (or (:domain spec) spec)]

@@ -12,7 +12,51 @@ tag.
 compares generated files with checked-in ones, upgrading means pin,
 regenerate, then run the gates. Pinning alone is not enough.
 
-## [Unreleased]
+## [0.5.3] - 2026-12-27
+
+Code generated from an unchanged proto does not change.
+
+### Breaking
+- **A certificate counts only for the row it was made for.** Bundles that
+  `prove` wrote need no new run. What is refused now:
+  - `audit`, and with it `run-verdict`, `verify` and a proof stamp, supports a
+    `:proven` law only by the certificate under the law's own id, and a
+    `:proven` machine invariant only by obligations of that invariant on that
+    machine.
+  - Given the spec, `run-verdict`, `verify` and a proof stamp also state the
+    theorem of every `:proven` law again. A certificate that states another one
+    is `:unsupported`; `verify` used to answer `:certificate-failed` for it and
+    still lists it under `:failed`.
+  - A bundle has exactly the rows of its spec, each of the declared kind. A
+    missing, an extra or a relabelled row is `:unsupported`. `:kind` is
+    optional in the schema, and the row of a plain law without one is never
+    `:proven`: a liveness law whose row lost its kind was proven by a
+    certificate under its own id.
+  - `evidence/bundle` and `proof/certificate-index` read a proof result only
+    under the id it names as `:law`. A hand-made result needs that key.
+- **A law id in a namespace that starts with `hive-domain.obligation.` is
+  refused** by `check` as `:reserved-law-id`: the ids of generated obligations
+  live there. A proof run refuses such a law too when an obligation has its id,
+  whatever the `:targets` of the law. Rewrite: rename the law.
+
+### Added
+- **`examples/order`**: one `.proto` file with rules, and the code made from it in Go,
+  TypeScript, Elm, Python and Clojure. `hive-domain.examples.order` writes the code, and
+  a test compares it with the files in Git.
+- `doc/tutorial.md`: hive-domain from Clojure, without a `.proto` file. This was the main
+  part of the README.
+
+### Changed
+- **The README is shorter and starts from the `.proto` file.** It shows the generated
+  code, safety and liveness laws, how hive-domain works with `protoc` and with our fork of
+  `protoc-gen-clojure`, and a comparison with other tools.
+
+### Documentation
+- `evidence/run-verdict` is for a bundle the same process has just built. It
+  checks no certificate, so an imported bundle needs `evidence/verify`. Without
+  a spec it believes what a certificate states (`:prop`, `:assumes`), the
+  `:obligations` an entry lists and the `:kind` of a plain law; a liveness law
+  relabelled as an invariant is seen only against the spec.
 
 ## [0.5.2] - 2026-12-27
 

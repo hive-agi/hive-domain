@@ -113,12 +113,18 @@
                               [:<= [:get [:var :state] :n] 3])
                     stored))))
           (testing "a tampered certificate fails verification"
-            (let [id (first (keys (:certificates stored)))
-                  tampered (assoc-in stored [:certificates id :prop]
-                                     '(= Int 1 1))
-                  result (evidence/verify artifact backend tampered)]
+            ;; `floor` is stamped :proven by its certificate, so the stamp is
+            ;; unsupported; a certificate no stamp rests on fails on replay
+            (doseq [[id reason] [[(keyword (namespace machine) "floor") :unsupported]
+                                 [(first (get-in invariants [conserved :obligations]))
+                                  :certificate-failed]]
+                    :let [tampered (assoc-in stored [:certificates id :prop]
+                                             '(= Int 1 1))
+                          result (evidence/verify artifact backend tampered)]]
+              (is (= [] (evidence/audit tampered)) "the bundle alone cannot tell")
               (is (false? (:ok? result)))
-              (is (= :certificate-failed (:reason result)))))
+              (is (= reason (:reason result)))
+              (is (= {id :stale} (:failed result)))))
           (testing "a changed artifact no longer verifies"
             (let [id (first (keys (:certificates stored)))
                   address (get-in stored [:certificates id :artifact])

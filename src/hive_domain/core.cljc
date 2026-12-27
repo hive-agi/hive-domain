@@ -23,7 +23,8 @@
             [hive-domain.declared :as declared]
             [hive-domain.law-parameter :as law-parameter]
             [hive-domain.own-registry :as own-registry]
-            [hive-domain.premise :as premise]))
+            [hive-domain.premise :as premise]
+            [hive-domain.lower.obligation-id :as oid]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -338,6 +339,7 @@
     (if (seq structural)
       structural
       (-> structural
+          (into (oid/law-errors domain))
           (into (own-registry/errors domain))
           (into (premise/refusals domain))
           (into (law-parameter/method-refusals domain))
