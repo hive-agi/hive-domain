@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "google/protobuf/timestamp.proto";
+import "hive/domain/test/v1/common.proto";
+
+// Wire-fact fixture. Every construct here is one the product view would
+// otherwise drop: a real oneof (scalar and message arms), a second and third
+// independent oneof, a proto3 optional (whose synthetic oneof must NOT be
+// reported), a custom json_name, a map, an enum with a numeric alias, reserved
+// names and ranges on both a message and an enum, a nested message and enum, a
+// singular message field, an imported type ref, and a well-known-type field and
+// oneof arm (whose type is dropped from the index, so only :type-name survives).
+enum WireStatus {
+  option allow_alias = true;
+
+  WIRE_STATUS_UNSPECIFIED = 0;
+  WIRE_STATUS_READY = 1;
+  WIRE_STATUS_PREPARED = 1;   // numeric alias of READY
+  WIRE_STATUS_DONE = 2;
+
+  reserved 3, 5 to 7;
+  reserved 100 to max;
+  reserved "WIRE_STATUS_LEGACY", "WIRE_STATUS_OLD";
+}
+
+message WireBody {
+  string text = 1;
+
+  // a nested message and a nested enum, both indexed and reachable by ref
+  message Part {
+    string label = 1;
+  }
+
+  enum Flavor {
+    FLAVOR_UNSPECIFIED = 0;
+    FLAVOR_SALTY = 1;
+  }
+
+  Part part = 2;
+  Flavor flavor = 3;
+}
+
+message WireEnvelope {
+  reserved 2, 9 to 11;
+  reserved 1000 to max;
+  reserved "legacy_field";
+
+  string id = 1;
+
+  optional string note = 3;
+
+  string display_name = 4 [json_name = "customLabel"];
+
+  repeated string tags = 5;
+
+  oneof target {
+    string chat_id = 6;
+    int64 seq = 7;
+    WireBody body = 8;
+  }
+
+  oneof delivery {
+    bool immediate = 12;
+    int32 delay_seconds = 13;
+  }
+
+  map<string, string> headers = 14;
+
+  // a singular (non-oneof) message field: explicit presence in proto3
+  WireBody singular_body = 15;
+
+  // an imported ref: resolves to a domain id defined in common.proto
+  WireStamp stamp = 16;
+
+  // a well-known type: dropped from the index, so :ref is nil and :type-name
+  // carries the fully qualified name
+  google.protobuf.Timestamp created_at = 17;
+
+  oneof when {
+    google.protobuf.Timestamp scheduled_at = 18;
+    int64 epoch_millis = 19;
+  }
+}

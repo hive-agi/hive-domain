@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "hive/domain/v1/options.proto";
+
+// Two sources for one constraint.
+message RefusedConflict {
+  int32 value = 1 [
+    (buf.validate.field).int32.gte = 1,
+    (hive.domain.v1.domain_schema) = "[:int {:min 1}]"
+  ];
+}

@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// H1: a large sint32 rule on an int32 field is a type mismatch.
+message PvR3Sint32OnInt32 {
+  int32 h = 1 [(buf.validate.field).sint32.gt = 2000000000];
+}

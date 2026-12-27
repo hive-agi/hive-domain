@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+// A three-service fixture: three segregated bounded-context ports over one
+// package, so the protocols emitter is exercised on a MULTI-service spec whose
+// ports are genuinely independent (DDD one-service-one-port).
+
+package kiosk.market.v1;
+
+message ListOwnListingsRequest {
+  string owner_id = 1;
+  int32 page_size = 2;
+}
+
+message ListOwnListingsResponse {
+  repeated string listing_ids = 1;
+}
+
+message ObserveCompetitorRequest {
+  string competitor_id = 1;
+  string listing_id = 2;
+}
+
+message ObserveCompetitorResponse {
+  string observed_state = 1;
+}
+
+message GetSalesHistoryRequest {
+  string listing_id = 1;
+  int32 days = 2;
+}
+
+message GetSalesHistoryResponse {
+  repeated int64 daily_units = 1;
+}
+
+service OwnCatalogService {
+  rpc ListOwnListings(ListOwnListingsRequest) returns (ListOwnListingsResponse);
+}
+
+service CompetitorObserverService {
+  rpc ObserveCompetitor(ObserveCompetitorRequest) returns (ObserveCompetitorResponse);
+}
+
+service SalesHistoryService {
+  rpc GetSalesHistory(GetSalesHistoryRequest) returns (GetSalesHistoryResponse);
+}

@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "hive/domain/v1/options.proto";
+
+// E1: required = true says the field must be present; properties carrying
+// :optional say how present it is too. Two sources for one presence: refused.
+message PvR2RequiredOptionalProps {
+  optional string v = 1 [
+    (buf.validate.field).required = true,
+    (hive.domain.v1.domain_properties) = "{:optional true}"
+  ];
+}

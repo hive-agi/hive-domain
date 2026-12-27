@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// H2: required on the one arm of a oneof. Under :at-most-one a lone arm
+// makes no sum, so the arm is a plain required key (exact); under
+// :exactly-one it would be a sum, so required is refused by name.
+message PvR3LoneArm {
+  oneof o {
+    string v = 1 [(buf.validate.field).required = true];
+  }
+  int32 z = 3;
+}

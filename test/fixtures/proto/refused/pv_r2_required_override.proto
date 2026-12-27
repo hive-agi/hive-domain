@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// E1: the fields a test gives domain-gen.edn properties overrides: required
+// true, required false, and no rule.
+message PvR2RequiredOverride {
+  optional string v = 1 [(buf.validate.field).required = true];
+  optional string w = 2 [(buf.validate.field).required = false];
+  optional string x = 3;
+}

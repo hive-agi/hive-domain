@@ -1,0 +1,116 @@
+{:bundle/version 1,
+ :certificates
+ {:refine/s.1.assign
+  {:artifact
+   "sha256:226da6b64ff6bbd9058b765ea38cc5e0dece27c7cefa2f07cab81e34a1af3710",
+   :law-id :refine/s.1.assign,
+   :params [reached :- Int required :- Int],
+   :prop
+   (=>
+    (>= Int reached -1)
+    (=>
+     (<= Int reached 3)
+     (=>
+      (>= Int required -1)
+      (=>
+       (<= Int required 3)
+       (=>
+        (And (= Int 0 0) (< Int reached required))
+        (And
+         (=> (>= Int reached required) (Not (= Int 0 0)))
+         (=> (Not (>= Int reached required)) (= Int 0 0)))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0)
+    (intro h1)
+    (intro h2)
+    (intro h3)
+    (intro h4)
+    (constructor)
+    (intro h5)
+    (omega)
+    (intro h6)
+    (omega)],
+   :theorem refine_8d3adfb3f984_s_1_assign},
+  :refine/s.2.assign
+  {:artifact
+   "sha256:86dca53427f75fd552ce6169f09243e2db9a1aeeea9ef785c99a29117c5f0387",
+   :law-id :refine/s.2.assign,
+   :params [reached :- Int required :- Int],
+   :prop
+   (=>
+    (>= Int reached -1)
+    (=>
+     (<= Int reached 3)
+     (=>
+      (>= Int required -1)
+      (=>
+       (<= Int required 3)
+       (=>
+        (And (= Int 0 0) (>= Int reached required))
+        (And
+         (=> (>= Int reached required) (Not (= Int 0 1)))
+         (=> (Not (>= Int reached required)) (= Int 0 1)))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0)
+    (intro h1)
+    (intro h2)
+    (intro h3)
+    (intro h4)
+    (constructor)
+    (intro h5)
+    (omega)
+    (intro h6)
+    (omega)],
+   :theorem refine_8d3adfb3f984_s_2_assign},
+  :refine/s.coverage
+  {:artifact
+   "sha256:440a26ac9292478a691d7635f5b5f8eedf8f9094f09978edf03b6ce060170078",
+   :law-id :refine/s.coverage,
+   :params [reached :- Int required :- Int],
+   :prop
+   (=>
+    (>= Int reached -1)
+    (=>
+     (<= Int reached 3)
+     (=>
+      (>= Int required -1)
+      (=>
+       (<= Int required 3)
+       (=>
+        (= Int 0 0)
+        (Or (< Int reached required) (>= Int reached required))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0) (intro h1) (intro h2) (intro h3) (intro h4) (omega)],
+   :theorem refine_8d3adfb3f984_s_coverage}},
+ :domain :hive-domain.bootstrap/stamp-below?,
+ :domain-version
+ "sha256:3284deefbb60598588736a0e267c7fac475e86bb50969f5ee1b576e52cc54b76",
+ :inductive {},
+ :laws
+ {:refine/s.1.assign
+  {:certificate :refine/s.1.assign,
+   :kind :refinement,
+   :status :proven},
+  :refine/s.2.assign
+  {:certificate :refine/s.2.assign,
+   :kind :refinement,
+   :status :proven},
+  :refine/s.coverage
+  {:certificate :refine/s.coverage,
+   :kind :refinement,
+   :status :proven}},
+ :lowering/version 4,
+ :machines {},
+ :model-checks {},
+ :module "bootstrap-stamp-below?",
+ :mutants {},
+ :seeds [],
+ :spec-hash
+ "sha256:585a4b45991e84edfa8175da3f675df7f8ec054aef2991dc61afffba97fcdbdd",
+ :versions {}}

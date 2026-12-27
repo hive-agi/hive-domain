@@ -1,0 +1,1 @@
+quint verify counter_behaviour.qnt --backend tlc --main counter --invariant bounded

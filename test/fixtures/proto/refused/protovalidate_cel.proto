@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// CEL is not in this slice.
+message RefusedCel {
+  int32 value = 1 [(buf.validate.field).cel = {
+    id: "value.positive"
+    message: "must be positive"
+    expression: "this > 0"
+  }];
+}

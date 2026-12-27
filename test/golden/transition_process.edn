@@ -1,0 +1,23 @@
+{:explorer
+ (recife.core/defproc settlement
+  {:local {:pc :hive-domain.transition-process-test/machine-ddc352f45970519c78fe48e5267cc5b7337e065f7f4e58b0d30f81ee98761602}
+   :procs #{:hive-domain.transition-process-test/machine-ddc352f45970519c78fe48e5267cc5b7337e065f7f4e58b0d30f81ee98761602}}
+  {[:hive-domain.transition-process-test/machine-ddc352f45970519c78fe48e5267cc5b7337e065f7f4e58b0d30f81ee98761602
+    {:move #{:hive-domain.recife/move-e06745559c0cb57330cd2a871a3244ddad799e1f1c680cc54e67150502ba00d0
+             :hive-domain.recife/move-08d15c5e020c0cfbc43591e562b8f1beca93aeddea99c7ada67ed04ffdec7553}}]
+   (clojure.core/fn [db]
+     ((var advance) db
+      (clojure.core/get
+       (quote {:hive-domain.recife/move-e06745559c0cb57330cd2a871a3244ddad799e1f1c680cc54e67150502ba00d0
+               {:transition :sales/retry :input :one}
+               :hive-domain.recife/move-08d15c5e020c0cfbc43591e562b8f1beca93aeddea99c7ada67ed04ffdec7553
+               {:transition :support/retry :input :one}})
+       (:move db))))})
+ :independent
+ (recife.core/defproc settlement
+  {:local {:pc :hive-domain.transition-process-test/move-e5ebdc293b7a661a32818660a44c0b2754ae53624bf4945dbc0578394dd9c63d}
+   :procs #{:hive-domain.transition-process-test/move-e5ebdc293b7a661a32818660a44c0b2754ae53624bf4945dbc0578394dd9c63d}}
+  {:hive-domain.transition-process-test/move-e5ebdc293b7a661a32818660a44c0b2754ae53624bf4945dbc0578394dd9c63d
+   (clojure.core/fn [db]
+     ((var advance) db
+      (quote {:transition :sales/retry :input {:token unbound :payload (never execute)}})))})}

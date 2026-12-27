@@ -1,0 +1,16 @@
+;; This file is what a consumer resolves and what `clojure -T:build` reads, from
+;; this directory. The tests are run from the root, against the core of the same
+;; tree: clojure -M:test:emit-python -d modules/emit-python/test
+{:paths ["src" "resources"]
+
+ :deps
+ {org.clojure/clojure         {:mvn/version "1.12.8"}
+  ;; 0.5.0 is the first core with hive-domain.emit.web.port.
+  io.github.hive-agi/hive-domain {:mvn/version "0.5.2"}
+  ;; The gate hands Python its rows as JSON and reads its verdict.
+  metosin/jsonista            {:mvn/version "1.1.1"}}
+
+ :aliases
+ {:build
+  {:deps {io.github.hive-agi/hive-build {:mvn/version "0.3.7"}}
+   :ns-default hive-build.api}}}

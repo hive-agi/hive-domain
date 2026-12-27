@@ -1,0 +1,20 @@
+// Bump carries a guard but Counter declares no machine_state: generation is
+// refused, naming Counter/Bump, instead of dropping the guard.
+syntax = "proto3";
+
+package counter;
+
+import "hive/domain/v1/options.proto";
+
+message State {
+  int64 n = 1;
+}
+
+message NoInput {}
+
+service Counter {
+  rpc Bump(NoInput) returns (State) {
+    option (hive.domain.v1.guard) = "true";
+    option (hive.domain.v1.updates) = "{:n 1}";
+  }
+}

@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+
+// D13: refused by its own name, duration.gt.
+message PvR1NamedDurationGt {
+  google.protobuf.Duration v = 1 [(buf.validate.field).duration.gt = {seconds: 5}];
+}

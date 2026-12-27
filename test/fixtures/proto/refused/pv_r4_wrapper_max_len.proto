@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// Round 4: the same on a StringValue wrapper.
+message PvR4WrapperMaxLen {
+  google.protobuf.StringValue s = 1 [(buf.validate.field).string.max_len = 18446744073709551615];
+}

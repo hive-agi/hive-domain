@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// Interaction of the two fix rounds: a fixed32 rule on a fixed32 field matches its type, so it reaches the fixed-width reader and is refused by its own name.
+message PvR1Fixed32Gt {
+  fixed32 v = 1 [(buf.validate.field).fixed32.gt = 3];
+}

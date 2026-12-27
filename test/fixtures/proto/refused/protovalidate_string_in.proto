@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// `in` builds a set of strings; the string kind has no part for it.
+message RefusedStringIn {
+  string value = 1 [(buf.validate.field).string.in = "a"];
+}

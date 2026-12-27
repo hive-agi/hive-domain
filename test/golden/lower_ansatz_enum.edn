@@ -1,0 +1,160 @@
+{:arithmetic-refused
+ {:status :unsupported,
+  :reason :encoded-path-outside-equality,
+  :path [:state :phase],
+  :law :demo/plus},
+ :boolean-path
+ {:theorem demo_ok,
+  :law :demo/ok,
+  :params [state_ok :- Int state_n :- Int],
+  :encodings {[:state :ok] {false 0, true 1}},
+  :bounds {[:state :n] {:min 0, :max 3}},
+  :binders {[:state :ok] state_ok, [:state :n] state_n},
+  :status :lowered,
+  :prop
+  (=>
+   (>= Int state_ok 0)
+   (=>
+    (<= Int state_ok 1)
+    (=>
+     (>= Int state_n 0)
+     (=>
+      (<= Int state_n 3)
+      (=> (= Int state_ok 1) (> Int state_n 0)))))),
+  :tactics
+  [(intro h0) (intro h1) (intro h2) (intro h3) (intro h4) (omega)]},
+ :chained-members
+ {:status :lowered,
+  :law :demo/chain,
+  :theorem demo_chain,
+  :params [state_phase :- Int state_stage :- Int],
+  :prop
+  (=>
+   (>= Int state_phase 0)
+   (=>
+    (<= Int state_phase 2)
+    (=>
+     (>= Int state_stage 0)
+     (=>
+      (<= Int state_stage 2)
+      (And (= Int state_phase state_stage) (= Int state_stage 0)))))),
+  :tactics
+  [(intro h0)
+   (intro h1)
+   (intro h2)
+   (intro h3)
+   (constructor)
+   (omega)
+   (omega)],
+  :binders {[:state :phase] state_phase, [:state :stage] state_stage},
+  :encodings
+  {[:state :phase] {:idle 0, :running 1, :done 2},
+   [:state :stage] {:idle 0, :running 1, :done 2}}},
+ :conditional-member
+ {:status :lowered,
+  :law :demo/if-member,
+  :theorem demo_if_member,
+  :params [state_ok :- Int state_phase :- Int],
+  :prop
+  (=>
+   (>= Int state_ok 0)
+   (=>
+    (<= Int state_ok 1)
+    (=>
+     (>= Int state_phase 0)
+     (=>
+      (<= Int state_phase 2)
+      (And
+       (=> (= Int state_ok 1) (= Int state_phase 1))
+       (=> (Not (= Int state_ok 1)) (= Int state_phase 2))))))),
+  :tactics
+  [(intro h0)
+   (intro h1)
+   (intro h2)
+   (intro h3)
+   (constructor)
+   (intro h4)
+   (omega)
+   (intro h5)
+   (omega)],
+  :binders {[:state :phase] state_phase, [:state :ok] state_ok},
+  :encodings
+  {[:state :ok] {false 0, true 1},
+   [:state :phase] {:idle 0, :running 1, :done 2}}},
+ :equality
+ {:status :lowered,
+  :law :demo/eq,
+  :theorem demo_eq,
+  :params [state_phase :- Int],
+  :prop
+  (=>
+   (>= Int state_phase 0)
+   (=> (<= Int state_phase 2) (= Int state_phase 1))),
+  :tactics [(intro h0) (intro h1) (omega)],
+  :binders {[:state :phase] state_phase},
+  :encodings {[:state :phase] {:idle 0, :running 1, :done 2}}},
+ :inequality
+ {:status :lowered,
+  :law :demo/neq,
+  :theorem demo_neq,
+  :params [state_phase :- Int],
+  :prop
+  (=>
+   (>= Int state_phase 0)
+   (=> (<= Int state_phase 2) (Not (= Int state_phase 0)))),
+  :tactics [(intro h0) (intro h1) (omega)],
+  :binders {[:state :phase] state_phase},
+  :encodings {[:state :phase] {:idle 0, :running 1, :done 2}}},
+ :membership
+ {:status :lowered,
+  :law :demo/in,
+  :theorem demo_in,
+  :params [state_phase :- Int],
+  :prop
+  (=>
+   (>= Int state_phase 0)
+   (=>
+    (<= Int state_phase 2)
+    (Or (= Int state_phase 0) (= Int state_phase 2)))),
+  :tactics [(intro h0) (intro h1) (omega)],
+  :binders {[:state :phase] state_phase},
+  :encodings {[:state :phase] {:idle 0, :running 1, :done 2}}},
+ :mixed-refused
+ {:status :unsupported,
+  :reason :mixed-encodings,
+  :paths [[:state :phase] [:state :other]],
+  :law :demo/mixed},
+ :ordering-refused
+ {:status :unsupported,
+  :reason :encoded-path-outside-equality,
+  :path [:state :phase],
+  :law :demo/lt},
+ :outside-refused
+ {:status :unsupported,
+  :reason :literal-outside-encoding,
+  :path [:state :phase],
+  :value :paused,
+  :members [:idle :running :done],
+  :law :demo/nope},
+ :same-encoding
+ {:status :lowered,
+  :law :demo/same,
+  :theorem demo_same,
+  :params [state_phase :- Int state_stage :- Int],
+  :prop
+  (=>
+   (>= Int state_phase 0)
+   (=>
+    (<= Int state_phase 2)
+    (=>
+     (>= Int state_stage 0)
+     (=> (<= Int state_stage 2) (= Int state_phase state_stage))))),
+  :tactics [(intro h0) (intro h1) (intro h2) (intro h3) (omega)],
+  :binders {[:state :phase] state_phase, [:state :stage] state_stage},
+  :encodings
+  {[:state :phase] {:idle 0, :running 1, :done 2},
+   [:state :stage] {:idle 0, :running 1, :done 2}}},
+ :vector-membership-refused
+ {:status :unsupported,
+  :reason :membership-outside-a-literal-set,
+  :law :demo/vec}}

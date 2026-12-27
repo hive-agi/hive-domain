@@ -1,0 +1,30 @@
+# Examples
+
+Start at the top. The examples in this first table are small. Run the commands
+from the root of the repository.
+
+| Example | What it shows | Run it |
+|---|---|---|
+| [first_domain.cljc](hive_domain/examples/first_domain.cljc) | Two shapes, one operation, one law. A function that breaks the law, and the request that shows it. | `clojure -M:dev -m hive-domain.examples.first-domain` |
+| [state_machine.cljc](hive_domain/examples/state_machine.cljc) | A machine with declared ends. What `check` says when an end is forgotten. | `clojure -M:dev -m hive-domain.examples.state-machine` |
+| [box-office](box-office/README.md) | `prove`, the evidence bundle, and how to read it. | See its README. It needs the prover. |
+| [one_spec.clj](hive_domain/examples/one_spec.clj) | One spec, three contracts. hive-domain writes the JSON Schema. It has no writer for OpenAPI or Proto: the example contains two short functions that do it. | `clojure -M:dev -m hive-domain.examples.one-spec` |
+| [evidence.clj](hive_domain/examples/evidence.clj) | How a law gets the status `tested`. | `clojure -M:dev -m hive-domain.examples.evidence` |
+
+The larger examples are models of real services. Each one has a long text at the
+top of its file that explains the model and what the proofs do not cover.
+
+| Example | What it models |
+|---|---|
+| [todo.cljc](hive_domain/examples/todo.cljc) | A todo list with a limit, where an id is never used twice. |
+| [caixa.cljc](hive_domain/examples/caixa.cljc) | A cash register. A payment request that is sent twice counts once. (*Caixa* is Portuguese for cash register.) |
+| [parcela.cljc](hive_domain/examples/parcela.cljc) | The life of an installment. Once it is paid it stays paid. (*Parcela* is Portuguese for installment.) |
+| [outbound.cljc](hive_domain/examples/outbound.cljc) | A queue of outgoing messages with a limit and retries. |
+| [bazaar.cljc](hive_domain/examples/bazaar.cljc) | A payment on an installment, with Proto field numbers. |
+
+Every example has a test. The small ones are tested in
+[examples_first_steps_test.clj](../test/hive_domain/examples_first_steps_test.clj)
+and
+[examples_box_office_prove_test.clj](../test-recife/hive_domain/examples_box_office_prove_test.clj),
+and `bazaar` in [core_test.cljc](../test/hive_domain/core_test.cljc). The other
+large ones have files of their own, `examples_<name>_test.clj`.

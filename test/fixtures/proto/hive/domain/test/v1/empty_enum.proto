@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+// An enum whose ONLY value is a wire-only zero sentinel. It has no domain
+// variant at all, so the emitter must refuse it at plan time with the
+// qualified type name rather than emit a `defadt` with zero variants, which
+// `defadt` rejects at expansion and which leaves a namespace that cannot load.
+enum Lone {
+  LONE_UNSPECIFIED = 0;
+}

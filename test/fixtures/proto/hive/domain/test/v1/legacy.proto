@@ -1,0 +1,10 @@
+syntax = "proto2";
+
+package hive.domain.test.v1;
+
+// A proto2 message, so presence can be checked against the other syntax: a
+// LABEL_OPTIONAL scalar tracks absence here, unlike a proto3 plain scalar.
+message WireLegacy {
+  optional string label = 1;
+  required int32 count = 2;
+}

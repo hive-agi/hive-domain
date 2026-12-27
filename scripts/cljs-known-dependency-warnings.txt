@@ -1,0 +1,6 @@
+# Dependency warnings the ClojureScript gate accepts, each with the issue that
+# tracks its fix. One entry per line:
+#   <path suffix>|<message prefix>|<dependency>|<issue>
+# An entry matches a warning whose path ENDS with the suffix and whose message
+# STARTS with the prefix. An entry that matches no warning of a cold run fails
+# the gate: delete it when the dependency is fixed and bumped.

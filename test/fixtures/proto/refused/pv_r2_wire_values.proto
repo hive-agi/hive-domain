@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// E6: rule values whose wire encoding is not a plain varint of the number:
+// zigzag for sint32 and sint64, unsigned 64 bits for uint64. The families stay
+// refused; only the values read through `declared` are checked.
+message PvR2WireValues {
+  sint32 a = 1 [(buf.validate.field).sint32.gt = -7];
+  sint64 b = 2 [(buf.validate.field).sint64.const = -9];
+  sint64 c = 3 [(buf.validate.field).sint64.gte = -9223372036854775808];
+  uint64 d = 4 [(buf.validate.field).uint64.gt = 18446744073709551615];
+}

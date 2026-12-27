@@ -1,0 +1,22 @@
+// Bump is a bidirectional streaming rpc that carries behaviour options: a machine
+// transition is one step, so generation is refused, naming Counter/Bump.
+syntax = "proto3";
+
+package counter;
+
+import "hive/domain/v1/options.proto";
+
+message State {
+  int64 n = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 1}]"];
+}
+
+message NoInput {}
+
+service Counter {
+  option (hive.domain.v1.machine_state) = "counter.State";
+  option (hive.domain.v1.machine_initial) = "{:n 0}";
+  rpc Bump(stream NoInput) returns (stream State) {
+    option (hive.domain.v1.guard) = "true";
+    option (hive.domain.v1.updates) = "{:n 1}";
+  }
+}

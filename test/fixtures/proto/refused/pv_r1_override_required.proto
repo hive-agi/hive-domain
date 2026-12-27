@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// Interaction of the two fix rounds: required on an optional field, with a domain-gen.edn override given by the test.
+message PvR1OverrideRequired {
+  optional int64 v = 1 [(buf.validate.field).required = true];
+}

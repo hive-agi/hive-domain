@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// fixed64 rules are fixed-width on the wire; no row maps them.
+message RefusedFixed64Gt {
+  fixed64 value = 1 [(buf.validate.field).fixed64.gt = 3];
+}

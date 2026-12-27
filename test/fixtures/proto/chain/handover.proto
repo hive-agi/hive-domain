@@ -1,0 +1,72 @@
+// The proto-first chain, end to end (hive-domain.proto-chain-test).
+// Hand-written: messages with protovalidate rules and the hive behaviour
+// options plus the Confirm refinement contract and companion protobuf-JSON
+// tree (confirm-tree.json). One cash handover: declared, then confirmed or
+// contested; a contest reopens it. Every transition declares weak fairness,
+// so the model check runs the per-move processes of the recife lowering.
+syntax = "proto3";
+
+package handover;
+
+import "buf/validate/validate.proto";
+import "hive/domain/v1/options.proto";
+import "hive/domain/v1/refinement_options.proto";
+
+enum Status {
+  STATUS_OPEN = 0;
+  STATUS_DECLARED = 1;
+  STATUS_CONFIRMED = 2;
+}
+
+message Declaration {
+  int64 amount = 1 [(buf.validate.field).int64 = {gte: 1, lte: 2}];
+}
+
+message NoInput {
+}
+
+message State {
+  Status status = 1;
+  int64 declared = 2 [(buf.validate.field).int64 = {gte: 0, lte: 2}];
+  int64 confirmed = 3 [(buf.validate.field).int64 = {gte: 0, lte: 2}];
+}
+
+service Machine {
+  option (hive.domain.v1.machine_state) = "handover.State";
+  option (hive.domain.v1.machine_initial) = "{:status :open, :declared 0, :confirmed 0}";
+  option (hive.domain.v1.machine_state_domain) = ":invariant-states";
+  option (hive.domain.v1.machine_terminal) = "[:= [:get [:var :state] :status] :confirmed]";
+  option (hive.domain.v1.machine_invariants) = ":handover/open-holds-nothing";
+  option (hive.domain.v1.machine_invariants) = ":handover/declared-is-positive";
+  option (hive.domain.v1.machine_invariants) = ":handover/confirmed-is-declared";
+  option (hive.domain.v1.machine_liveness) = ":handover/declared-is-settled";
+  option (hive.domain.v1.law) = "{:id :handover/declared-is-settled, :kind :leads-to, :params {:state :handover/state}, :targets #{:recife}, :when [:= [:get [:var :state] :status] :declared], :assert [:not= [:get [:var :state] :status] :declared]}";
+  option (hive.domain.v1.law) = "{:id :handover/open-holds-nothing, :kind :invariant, :params {:state :handover/state}, :targets #{:ansatz}, :assert [:implies [:= [:get [:var :state] :status] :open] [:and [:= [:get [:var :state] :declared] 0] [:= [:get [:var :state] :confirmed] 0]]]}";
+  option (hive.domain.v1.law) = "{:id :handover/declared-is-positive, :kind :invariant, :params {:state :handover/state}, :targets #{:ansatz}, :assert [:implies [:not= [:get [:var :state] :status] :open] [:>= [:get [:var :state] :declared] 1]]}";
+  option (hive.domain.v1.law) = "{:id :handover/confirmed-is-declared, :kind :invariant, :params {:state :handover/state}, :targets #{:ansatz}, :assert [:and [:implies [:= [:get [:var :state] :status] :confirmed] [:= [:get [:var :state] :confirmed] [:get [:var :state] :declared]]] [:implies [:not= [:get [:var :state] :status] :confirmed] [:= [:get [:var :state] :confirmed] 0]]]}";
+
+  rpc Declare(Declaration) returns (State) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :status] :open]";
+    option (hive.domain.v1.updates) = "{:status :declared, :declared [:get [:var :input] :amount]}";
+    option (hive.domain.v1.fairness) = "weak";
+  }
+
+  rpc Confirm(NoInput) returns (State) {
+    option (hive.domain.v1.refinement_contract) = {
+      pre: "[:>= [:var :declared] 1]"
+      post: "[:= [:var :confirmed] [:var :declared]]"
+      frame: ":confirmed"
+      effect: { key: ":confirmed" value: "[:var :declared]" }
+    };
+    option (hive.domain.v1.refinement_tree) = "confirm-tree.json";
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :status] :declared]";
+    option (hive.domain.v1.updates) = "{:status :confirmed, :confirmed [:get [:var :state] :declared]}";
+    option (hive.domain.v1.fairness) = "weak";
+  }
+
+  rpc Contest(NoInput) returns (State) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :status] :declared]";
+    option (hive.domain.v1.updates) = "{:status :open, :declared 0}";
+    option (hive.domain.v1.fairness) = "weak";
+  }
+}

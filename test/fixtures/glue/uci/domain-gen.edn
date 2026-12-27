@@ -1,0 +1,19 @@
+{:proto-paths ["proto" "../../../../proto"]
+ :files ["engine.proto"]
+ :namespace example.uci
+ :domain-id :uci/v1
+ :domain-version "1.0.0"
+ :tooling? false
+ :glue
+ {:machine :uci/engine
+  :spec-hash "sha256:2cea8f4e76de00beca9111713d299ed7da36f40e5714989a7627af73aa91d04d"
+  :bindings
+  [{:transition :uci/launch       :direction :command     :effect :engine/start}
+   {:transition :uci/ready        :direction :observation :effect :pure}
+   {:transition :uci/set-position :direction :command     :effect :wire/position}
+   {:transition :uci/go           :direction :command     :effect :wire/go}
+   {:transition :uci/stop         :direction :command     :effect :wire/stop}
+   {:transition :uci/best-move    :direction :observation :effect :engine/reply}
+   {:transition :uci/crash        :direction :internal    :effect :engine/release}
+   {:transition :uci/transport-failed :direction :internal :effect :pure}
+   {:transition :uci/quit         :direction :command     :effect :wire/quit}]}}

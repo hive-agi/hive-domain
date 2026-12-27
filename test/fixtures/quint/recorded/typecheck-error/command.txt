@@ -1,0 +1,1 @@
+quint typecheck type_error.qnt

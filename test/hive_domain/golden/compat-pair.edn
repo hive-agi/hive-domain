@@ -1,0 +1,46 @@
+{"pair-0"
+ [{:law :hive-domain.compat/pre-caller--provider,
+   :role :pre,
+   :status :ready-to-lower,
+   :expression [:implies [:>= [:var :x] 0] [:>= [:var :x] 0]]}
+  {:law :hive-domain.compat/post-caller--provider,
+   :role :post,
+   :status :ready-to-lower,
+   :expression
+   [:implies
+    [:and [:>= [:var :result] 0] [:< [:var :result] 100]]
+    [:>= [:var :result] 0]]}],
+ "pair-1"
+ [{:law :hive-domain.compat/pre-caller--provider,
+   :role :pre,
+   :status :ready-to-lower,
+   :expression [:implies [:>= [:var :x] 0] [:>= [:var :x] 1]]}
+  {:law :hive-domain.compat/post-caller--provider,
+   :role :post,
+   :status :ready-to-lower,
+   :expression
+   [:implies
+    [:and [:>= [:var :result] 0] [:< [:var :result] 100]]
+    [:>= [:var :result] 0]]}],
+ "pair-2"
+ [{:law :hive-domain.compat/pre-caller--provider,
+   :role :pre,
+   :status :ready-to-lower,
+   :expression [:implies [:>= [:var :x] 0] [:>= [:var :x] 0]]}
+  {:law :hive-domain.compat/post-caller--provider,
+   :role :post,
+   :status :ready-to-lower,
+   :expression
+   [:implies [:>= [:var :result] -1] [:>= [:var :result] 0]]}],
+ "pair-3"
+ [{:law :hive-domain.compat/pre-caller-keyed--provider-keyed,
+   :role :pre,
+   :status :ready-to-lower,
+   :expression [:implies [:>= [:var :b] 0] [:>= [:var :b] 0]]}
+  {:law :hive-domain.compat/post-caller-keyed--provider-keyed,
+   :role :post,
+   :status :ready-to-lower,
+   :expression
+   [:implies
+    [:and [:>= [:var :result] 0] [:< [:var :result] 100]]
+    [:>= [:var :result] 0]]}]}

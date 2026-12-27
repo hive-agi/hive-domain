@@ -1,0 +1,23 @@
+// machine_terminates was removed in 0.3: generation is refused by name,
+// telling the author to declare machine_terminal instead.
+syntax = "proto3";
+
+package counter;
+
+import "hive/domain/v1/options.proto";
+
+message State {
+  int64 n = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 1}]"];
+}
+
+message NoInput {}
+
+service Counter {
+  option (hive.domain.v1.machine_state) = "counter.State";
+  option (hive.domain.v1.machine_initial) = "{:n 0}";
+  option (hive.domain.v1.machine_terminates) = true;
+  rpc Bump(NoInput) returns (State) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :n] 0]";
+    option (hive.domain.v1.updates) = "{:n 1}";
+  }
+}

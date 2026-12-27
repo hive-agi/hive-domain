@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// Interaction of the two fix rounds: required on a map field is refused as required, not as a type mismatch.
+message PvR1RequiredMap {
+  map<string, int32> v = 1 [(buf.validate.field).required = true];
+}

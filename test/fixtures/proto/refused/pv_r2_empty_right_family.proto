@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// G1: an empty rule message of the field own family is accepted and changes nothing.
+message PvR2EmptyRightFamily {
+  int32 v = 1 [(buf.validate.field).int32 = {}];
+}

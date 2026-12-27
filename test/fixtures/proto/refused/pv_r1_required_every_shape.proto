@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// Interaction of the two fix rounds: required is no type rule, so it is never a type mismatch; on every field with presence it makes the field required. (Under refused/ only to stay out of the adapter corpora.)
+message PvR1RequiredEveryShape {
+  optional string s = 1 [(buf.validate.field).required = true];
+  optional fixed64 f = 2 [(buf.validate.field).required = true];
+  optional bool b = 3 [(buf.validate.field).required = true];
+  PvR1RequiredEveryShape n = 4 [(buf.validate.field).required = true];
+  oneof o {
+    double d = 5 [(buf.validate.field).required = true];
+  }
+}

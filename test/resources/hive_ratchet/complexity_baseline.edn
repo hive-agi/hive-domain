@@ -1,0 +1,56 @@
+{:since "2026-12-15"
+ :thresholds {:arity 4, :body-loc 48, :cyclomatic 9, :nesting-depth 6, :rebinding 0}
+ :functions
+ {"src/hive_domain/adapter/quint.cljc::lower-at" {:cyclomatic 10}
+  "src/hive_domain/adapter/quint.cljc::lower-child" {:arity 5}
+  "src/hive_domain/adapter/quint.cljc::refusals" {:nesting-depth 7}
+  "src/hive_domain/behaviour/quint.clj::check-entry" {:arity 5, :cyclomatic 11}
+  "src/hive_domain/behaviour/quint.clj::parse-verdict" {:cyclomatic 13}
+  "src/hive_domain/behaviour/quint.clj::read-parse" {:arity 5}
+  "src/hive_domain/behaviour/quint.clj::run-check" {:arity 8}
+  "src/hive_domain/behaviour/quint.clj::run-process!" {:body-loc 65, :cyclomatic 11}
+  "src/hive_domain/boundary.cljc::holds?" {:cyclomatic 21}
+  "src/hive_domain/case_export.cljc::export-cases" {:body-loc 50}
+  "src/hive_domain/certificate.clj::check" {:body-loc 76, :cyclomatic 24, :rebinding 3}
+  "src/hive_domain/certificate.clj::check!" {:body-loc 52, :cyclomatic 12}
+  "src/hive_domain/certificate.clj::rank-failure" {:cyclomatic 10, :nesting-depth 9}
+  "src/hive_domain/certificate.clj::ranks" {:nesting-depth 9}
+  "src/hive_domain/certificate.clj::set-failure" {:body-loc 53, :cyclomatic 23, :nesting-depth 7}
+  "src/hive_domain/certificate.clj::spec-of" {:rebinding 1}
+  "src/hive_domain/compat.cljc::check-compatibility" {:body-loc 49}
+  "src/hive_domain/compat.cljc::checked" {:cyclomatic 10}
+  "src/hive_domain/core/bounds.cljc::type-at" {:cyclomatic 11}
+  "src/hive_domain/core/type.cljc::part-problem" {:arity 5}
+  "src/hive_domain/emit/protocols.clj::promote-plan" {:rebinding 1}
+  "src/hive_domain/emit/records.clj::nesting" {:cyclomatic 11}
+  "src/hive_domain/evidence.clj::mutant-report" {:arity 5}
+  "src/hive_domain/evidence.clj::row" {:arity 5}
+  "src/hive_domain/evidence.clj::verdict-reason" {:arity 5}
+  "src/hive_domain/examples/refine.cljc::call-conditions" {:rebinding 1}
+  "src/hive_domain/examples/refine.cljc::refusal" {:arity 5}
+  "src/hive_domain/examples/refine.cljc::sub" {:arity 7}
+  "src/hive_domain/flow.cljc::dependency-violations" {:arity 11}
+  "src/hive_domain/flow.cljc::labelled?" {:cyclomatic 10}
+  "src/hive_domain/flow.cljc::source-level" {:arity 6}
+  "src/hive_domain/flow.cljc::transition-violations" {:arity 5}
+  "src/hive_domain/flow.cljc::undeclared-dependency" {:arity 5}
+  "src/hive_domain/flow.cljc::unlawful-flow" {:arity 8}
+  "src/hive_domain/flow.cljc::written-level" {:arity 5}
+  "src/hive_domain/lower/inductive.cljc::invariant-obligations" {:arity 6}
+  "src/hive_domain/lower/inductive.cljc::step-claim" {:arity 6}
+  "src/hive_domain/machine.clj::emit-layer" {:arity 7}
+  "src/hive_domain/machine.clj::prepare" {:arity 5}
+  "src/hive_domain/mutate.cljc::explore" {:body-loc 55, :cyclomatic 10}
+  "src/hive_domain/proto/oneof.cljc::normalize" {:cyclomatic 11}
+  "src/hive_domain/proto/refinement.clj::statement" {:cyclomatic 13}
+  "src/hive_domain/proto/refinement.clj::tree-file" {:cyclomatic 11}
+  "src/hive_domain/proto/type.clj::message-type" {:arity 7}
+  "src/hive_domain/proto/type.clj::record-field" {:arity 6}
+  "src/hive_domain/proto/validate.clj::optional?" {:arity 6}
+  "src/hive_domain/refine/lower.clj::domain-problems" {:arity 5}
+  "src/hive_domain/refine/lower.clj::prepare" {:cyclomatic 14}
+  "src/hive_domain/refine/lower.clj::stamp-of" {:arity 5}
+  "src/hive_domain/refine/lower.clj::stamps-for" {:arity 7}
+  "src/hive_domain/stateful.cljc::machine" {:body-loc 58}
+  "src/hive_domain/tools.clj::admitted" {:cyclomatic 11, :nesting-depth 8}
+  "src/hive_domain/tools.clj::artifact-verdict" {:arity 5, :body-loc 144, :cyclomatic 24, :nesting-depth 11}}}

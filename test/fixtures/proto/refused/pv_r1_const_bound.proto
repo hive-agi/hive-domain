@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// Interaction of the two fix rounds: const beside a bound intersects; const outside the bound leaves no value.
+message PvR1ConstBound {
+  int64 v = 1 [(buf.validate.field).int64 = {const: 7, gte: 3}];
+  int32 w = 2 [(buf.validate.field).int32 = {const: 1, gt: 3}];
+}

@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// G1: an empty int32 rule message directly on a repeated int32 field.
+message PvR2EmptyInt32OnRepeated {
+  repeated int32 v = 1 [(buf.validate.field).int32 = {}];
+}

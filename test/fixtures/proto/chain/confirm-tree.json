@@ -1,0 +1,29 @@
+{
+  "result": "[:var :confirmed]",
+  "stmt": {
+    "seq": {
+      "first": {
+        "assign": {
+          "bindings": {
+            ":confirmed": "[:var :declared]"
+          }
+        }
+      },
+      "midpoint": "[:and [:= [:var :confirmed] [:var :declared]] [:>= [:var :declared] 1]]",
+      "then": {
+        "choice": {
+          "branches": [
+            {
+              "guard": "[:> [:var :declared] 0]",
+              "stmt": { "skip": {} }
+            },
+            {
+              "guard": "[:<= [:var :declared] 0]",
+              "stmt": { "assign": { "bindings": { ":confirmed": "0" } } }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,81 @@
+{:domain/version "1.0.0",
+ :types
+ {:hive.domain.test.v1/allocation-item
+  {:schema
+   [:map
+    {:closed true}
+    [:parcela-id :string]
+    [:amount [:or :int :double]]
+    [:note {:optional true} :string]
+    [:labels {:optional true} [:map-of :string :string]]],
+   :wire
+   {:proto
+    {:kind :message,
+     :file "hive/domain/test/v1/payment.proto",
+     :package "hive.domain.test.v1",
+     :name "hive.domain.test.v1.AllocationItem",
+     :fields {:amount 2, :labels 4, :note 3, :parcela-id 1}}}},
+  :hive.domain.test.v1/allocation-outcome-kind
+  {:schema [:enum :applied :exceeds-limit],
+   :wire
+   {:proto
+    {:kind :enum,
+     :file "hive/domain/test/v1/payment.proto",
+     :package "hive.domain.test.v1",
+     :name "hive.domain.test.v1.AllocationOutcomeKind",
+     :values {:applied 1, :exceeds-limit 2},
+     :sentinels {:unspecified 0}}}},
+  :hive.domain.test.v1/plan-allocation-input
+  {:schema
+   [:map
+    {:closed true}
+    [:comprovante-value-cents :int]
+    [:comprovante-allocated-cents :int]
+    [:parcela-value-cents :int]
+    [:parcela-allocated-cents :int]
+    [:requested-cents :int]
+    [:applications
+     {:optional true}
+     [:vector :hive.domain.test.v1/allocation-item]]],
+   :wire
+   {:proto
+    {:kind :message,
+     :file "hive/domain/test/v1/payment.proto",
+     :package "hive.domain.test.v1",
+     :name "hive.domain.test.v1.PlanAllocationInput",
+     :fields
+     {:applications 6,
+      :comprovante-allocated-cents 2,
+      :comprovante-value-cents 1,
+      :parcela-allocated-cents 4,
+      :parcela-value-cents 3,
+      :requested-cents 5}}}},
+  :hive.domain.test.v1/plan-allocation-output
+  {:schema
+   [:map
+    {:closed true}
+    [:outcome :hive.domain.test.v1/allocation-outcome-kind]
+    [:amount-cents {:optional true} :int]
+    [:parcela-residual-cents {:optional true} :int]],
+   :wire
+   {:proto
+    {:kind :message,
+     :file "hive/domain/test/v1/payment.proto",
+     :package "hive.domain.test.v1",
+     :name "hive.domain.test.v1.PlanAllocationOutput",
+     :fields
+     {:amount-cents 2, :outcome 1, :parcela-residual-cents 3}}}}},
+ :operations
+ {:hive.domain.test.v1/plan-allocation
+  {:methods
+   [{:output :hive.domain.test.v1/plan-allocation-output,
+     :doc "Proto RPC PaymentApplications/PlanAllocation.",
+     :signature [:hive.domain.test.v1/plan-allocation-input]}],
+   :doc "Proto RPC PaymentApplications/PlanAllocation."}},
+ :laws {},
+ :machines {},
+ :domain/id :hive.domain.test/payment,
+ :metadata
+ {:source :protobuf,
+  :proto/files ["hive/domain/test/v1/payment.proto"],
+  :proto/packages ["hive.domain.test.v1"]}}

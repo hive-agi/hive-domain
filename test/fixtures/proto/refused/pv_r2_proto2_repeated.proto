@@ -1,0 +1,10 @@
+syntax = "proto2";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// E3: required = true on a proto2 repeated field is refused, as in proto3.
+message PvR2Proto2Repeated {
+  repeated string v = 1 [(buf.validate.field).required = true];
+}

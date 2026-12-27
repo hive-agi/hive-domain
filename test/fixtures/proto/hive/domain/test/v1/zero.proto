@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+// Meaningful-zero fixture. `CODE_OK = 0` is a BUSINESS value, not a wire-only
+// sentinel: it does not end in `_UNSPECIFIED`, so the product `:enum` keeps it
+// and the emitted sum must keep it too. The zero sentinel is dropped by NAME,
+// not by number.
+enum Code {
+  CODE_OK = 0;
+  CODE_FAIL = 1;
+}
+
+// A oneof with an enum arm and a scalar arm, so an enum arm's payload predicate
+// is pinned beside the meaningful zero.
+message Zeroed {
+  Code code = 1;
+
+  oneof pick {
+    Code alt = 2;
+    string name = 3;
+  }
+}

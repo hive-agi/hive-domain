@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D6: protovalidate patterns are RE2; the Malli projection would run them as
+// java.util.regex, which accepts "abc\n" for "^[a-z]+$" where RE2 does not.
+message PvR1StringPattern {
+  string value = 1 [(buf.validate.field).string.pattern = "^[a-z]+$"];
+}

@@ -1,0 +1,41 @@
+;; The todo x reminder system declaration of doc/composition.md (sections 1.1 and 2.3), as data.
+;; Documentation, not source: no code reads this file today. It is the input the step-1 gate
+;; of section 13 feeds to `system/product`, which must yield 45 moves and 2780 reachable states.
+;; Component machines :todo/list and :reminder/outbox are the ones defined in section 1.0.
+{:systems
+ {:pg/todo-reminder
+  {:components {:todo :todo/list, :reminder :reminder/outbox}
+   :links [{:id :requests :from [:todo :emits :todo.v1/Requested]
+            :to [:reminder :consumes :todo.v1/Requested]
+            :medium {:kind :medium/fifo :capacity 2 :fault #{}}}
+           {:id :cancels :from [:todo :emits :todo.v1/Cancelled]
+            :to [:reminder :consumes :todo.v1/Cancelled]
+            :medium {:same-as :requests}}]
+   :laws [:pg/no-reminder-for-removed]
+   :terminal [:and [:= [:get [:var :todo] :next] 4]
+                   [:= [:get [:var :link.requests] :len] 0]]}}
+
+ :component-additions
+ {:todo/list
+  {:todo/add         {:emits [{:type :todo.v1/Requested :fields {:id [:var :r]}}]}
+   :todo/remove-open {:emits [{:type :todo.v1/Cancelled :fields {:id [:var :r]}}]}
+   :todo/remove-done {:emits [{:type :todo.v1/Cancelled :fields {:id [:var :r]}}]}}
+  :reminder/outbox
+  {:reminder/request     {:consumes :todo.v1/Requested :input :todo.v1/Requested}
+   :reminder/cancel      {:consumes :todo.v1/Cancelled :input :todo.v1/Cancelled}
+   :reminder/cancel-late {:consumes :todo.v1/Cancelled :input :todo.v1/Cancelled}}}
+
+ :laws
+ {:pg/no-reminder-for-removed
+  {:kind :invariant
+   :family {:index :r :over [1 2 3]}
+   :params {}
+   :targets #{:ansatz :stateful :recife}
+   :assert [:implies [:and [:= [:get [:var :reminder] [:req [:var :r]]] :queued]
+                           [:= [:get [:var :reminder] [:sent [:var :r]]] 0]
+                           [:= [:get [:var :todo] [:slot [:var :r]]] :gone]]
+                     [:in-flight :requests :todo.v1/Cancelled {:id [:var :r]}]]
+   :doc "A removed todo whose reminder is queued and unsent has its Cancel in flight."}}
+
+ :measured {:moves 45 :reachable-states 2780 :edges 13986 :dead-states 8
+            :command "cd doc/composition/model && timeout 300 bb todo_reminder.bb"}}

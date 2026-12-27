@@ -1,0 +1,14 @@
+syntax = "proto2";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// E3: a proto2 optional or required field has explicit presence, so
+// required = true on it is admitted and gives a required entry. A repeated
+// field has none.
+message PvR2Proto2Required {
+  optional string o = 1 [(buf.validate.field).required = true];
+  required string r = 2 [(buf.validate.field).required = true];
+  optional string plain = 3;
+}

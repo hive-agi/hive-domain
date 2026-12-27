@@ -1,0 +1,26 @@
+// The invariant reads a field State does not declare, and the state domain
+// is :invariant-states: enumerating it must refuse the law by name, never
+// evaluate it over a missing field.
+syntax = "proto3";
+
+package counter;
+
+import "hive/domain/v1/options.proto";
+
+message State {
+  int64 n = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 1}]"];
+}
+
+message NoInput {}
+
+service Counter {
+  option (hive.domain.v1.machine_state) = "counter.State";
+  option (hive.domain.v1.machine_initial) = "{:n 0}";
+  option (hive.domain.v1.machine_invariants) = ":counter/small";
+  option (hive.domain.v1.machine_state_domain) = ":invariant-states";
+  option (hive.domain.v1.law) = "{:id :counter/small :kind :invariant :params {:state :counter/state} :assert [:<= [:get [:var :state] :ghost] 1] :targets #{:ansatz}}";
+  rpc Bump(NoInput) returns (State) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :n] 0]";
+    option (hive.domain.v1.updates) = "{:n 1}";
+  }
+}

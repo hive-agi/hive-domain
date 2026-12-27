@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// Every float rule is out of this slice.
+message RefusedFloat {
+  float value = 1 [(buf.validate.field).float.gte = 1.5];
+}

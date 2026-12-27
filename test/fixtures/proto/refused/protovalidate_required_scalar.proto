@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// On a field without presence required means "not the zero value", which the neutral type cannot say.
+message RefusedRequiredScalar {
+  string value = 1 [(buf.validate.field).required = true];
+}

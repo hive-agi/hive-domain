@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// G1: an empty int32 rule message on a string field: protovalidate decides the type from the FieldRules type oneof, set even when empty.
+message PvR2EmptyInt32OnString {
+  string v = 1 [(buf.validate.field).int32 = {}];
+}

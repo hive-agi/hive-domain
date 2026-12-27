@@ -1,0 +1,60 @@
+syntax = "proto3";
+package uci;
+import "hive/domain/v1/options.proto";
+
+message NoInput {}
+enum Phase {
+  PHASE_DOWN = 0;
+  PHASE_HANDSHAKE = 1;
+  PHASE_IDLE = 2;
+  PHASE_SEARCHING = 3;
+  PHASE_STOPPING = 4;
+  PHASE_QUIT = 5;
+}
+message EngineState {
+  Phase phase = 1;
+  bool positioned = 2;
+}
+
+service Engine {
+  option (hive.domain.v1.machine_state) = "uci.EngineState";
+  option (hive.domain.v1.machine_initial) = "{:phase :down :positioned false}";
+  option (hive.domain.v1.machine_terminal) = "[:= [:get [:var :state] :phase] :quit]";
+  rpc Launch(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :phase] :down]";
+    option (hive.domain.v1.updates) = "{:phase :handshake}";
+  }
+  rpc Ready(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :phase] :handshake]";
+    option (hive.domain.v1.updates) = "{:phase :idle}";
+  }
+  rpc SetPosition(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :phase] :idle]";
+    option (hive.domain.v1.updates) = "{:positioned true}";
+  }
+  rpc Go(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:and [:= [:get [:var :state] :phase] :idle] [:get [:var :state] :positioned]]";
+    option (hive.domain.v1.updates) = "{:phase :searching}";
+  }
+  rpc Stop(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:= [:get [:var :state] :phase] :searching]";
+    option (hive.domain.v1.updates) = "{:phase :stopping}";
+  }
+  rpc BestMove(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:in [:get [:var :state] :phase] #{:searching :stopping}]";
+    option (hive.domain.v1.updates) = "{:phase :idle}";
+  }
+  rpc Crash(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:in [:get [:var :state] :phase] #{:handshake :idle :searching :stopping}]";
+    option (hive.domain.v1.updates) = "{:phase :down :positioned false}";
+  }
+  // Pure failure outcome, including a failed Launch that never left Down.
+  rpc TransportFailed(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:not [:= [:get [:var :state] :phase] :quit]]";
+    option (hive.domain.v1.updates) = "{:phase :down :positioned false}";
+  }
+  rpc Quit(NoInput) returns (EngineState) {
+    option (hive.domain.v1.guard) = "[:in [:get [:var :state] :phase] #{:handshake :idle}]";
+    option (hive.domain.v1.updates) = "{:phase :quit :positioned false}";
+  }
+}

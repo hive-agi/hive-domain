@@ -1,0 +1,2838 @@
+{:domain/version "1.0.0",
+ :types
+ #:caixa{:movement
+         {:schema
+          [:map {:closed true} [:amount [:int {:min 1, :max 2}]]],
+          :wire
+          {:proto
+           {:package "caixa",
+            :oneof-names {},
+            :name "caixa.Movement",
+            :file "behaviour/caixa.proto",
+            :fields {:amount 1},
+            :fields-by-number
+            {1
+             {:json-name "amount",
+              :group nil,
+              :key :amount,
+              :ref nil,
+              :presence :implicit,
+              :name "amount",
+              :label :optional,
+              :kind :int64,
+              :type-name nil}},
+            :reserved-ranges [],
+            :kind :message,
+            :reserved-names [],
+            :reserved #{},
+            :oneofs {}}}},
+         :no-input
+         {:schema [:map {:closed true}],
+          :wire
+          {:proto
+           {:package "caixa",
+            :oneof-names {},
+            :name "caixa.NoInput",
+            :file "behaviour/caixa.proto",
+            :fields {},
+            :fields-by-number {},
+            :reserved-ranges [],
+            :kind :message,
+            :reserved-names [],
+            :reserved #{},
+            :oneofs {}}}},
+         :request
+         {:schema
+          [:map
+           {:closed true}
+           [:request [:int {:min 1, :max 2}]]
+           [:amount [:int {:min 1, :max 2}]]],
+          :wire
+          {:proto
+           {:package "caixa",
+            :oneof-names {},
+            :name "caixa.Request",
+            :file "behaviour/caixa.proto",
+            :fields {:amount 2, :request 1},
+            :fields-by-number
+            {1
+             {:json-name "request",
+              :group nil,
+              :key :request,
+              :ref nil,
+              :presence :implicit,
+              :name "request",
+              :label :optional,
+              :kind :int64,
+              :type-name nil},
+             2
+             {:json-name "amount",
+              :group nil,
+              :key :amount,
+              :ref nil,
+              :presence :implicit,
+              :name "amount",
+              :label :optional,
+              :kind :int64,
+              :type-name nil}},
+            :reserved-ranges [],
+            :kind :message,
+            :reserved-names [],
+            :reserved #{},
+            :oneofs {}}}},
+         :state
+         {:schema
+          [:map
+           {:closed true}
+           [:status :caixa/status]
+           [:applied-1 [:int {:min 0, :max 2}]]
+           [:total-1 [:int {:min 0, :max 4}]]
+           [:applied-2 [:int {:min 0, :max 2}]]
+           [:total-2 [:int {:min 0, :max 2}]]
+           [:balance [:int {:min 0, :max 4}]]
+           [:balance-at-close [:int {:min 0, :max 4}]]],
+          :wire
+          {:proto
+           {:package "caixa",
+            :oneof-names {},
+            :name "caixa.State",
+            :file "behaviour/caixa.proto",
+            :fields
+            {:applied-1 2,
+             :applied-2 4,
+             :balance 6,
+             :balance-at-close 7,
+             :status 1,
+             :total-1 3,
+             :total-2 5},
+            :fields-by-number
+            {1
+             {:json-name "status",
+              :group nil,
+              :key :status,
+              :ref :caixa/status,
+              :presence :implicit,
+              :name "status",
+              :label :optional,
+              :kind :enum,
+              :type-name "caixa.Status"},
+             2
+             {:json-name "applied1",
+              :group nil,
+              :key :applied-1,
+              :ref nil,
+              :presence :implicit,
+              :name "applied_1",
+              :label :optional,
+              :kind :int64,
+              :type-name nil},
+             3
+             {:json-name "total1",
+              :group nil,
+              :key :total-1,
+              :ref nil,
+              :presence :implicit,
+              :name "total_1",
+              :label :optional,
+              :kind :int64,
+              :type-name nil},
+             4
+             {:json-name "applied2",
+              :group nil,
+              :key :applied-2,
+              :ref nil,
+              :presence :implicit,
+              :name "applied_2",
+              :label :optional,
+              :kind :int64,
+              :type-name nil},
+             5
+             {:json-name "total2",
+              :group nil,
+              :key :total-2,
+              :ref nil,
+              :presence :implicit,
+              :name "total_2",
+              :label :optional,
+              :kind :int64,
+              :type-name nil},
+             6
+             {:json-name "balance",
+              :group nil,
+              :key :balance,
+              :ref nil,
+              :presence :implicit,
+              :name "balance",
+              :label :optional,
+              :kind :int64,
+              :type-name nil},
+             7
+             {:json-name "balanceAtClose",
+              :group nil,
+              :key :balance-at-close,
+              :ref nil,
+              :presence :implicit,
+              :name "balance_at_close",
+              :label :optional,
+              :kind :int64,
+              :type-name nil}},
+            :reserved-ranges [],
+            :kind :message,
+            :reserved-names [],
+            :reserved #{},
+            :oneofs {}}}},
+         :status
+         {:schema [:enum :open :closed],
+          :wire
+          {:proto
+           {:values-by-number {0 "STATUS_OPEN", 1 "STATUS_CLOSED"},
+            :package "caixa",
+            :name "caixa.Status",
+            :sentinels {:open 0},
+            :file "behaviour/caixa.proto",
+            :reserved-ranges [],
+            :values {:closed 1, :open 0},
+            :kind :enum,
+            :reserved-names [],
+            :reserved #{},
+            :aliases {}}}}},
+ :operations {},
+ :laws
+ #:caixa{:applied-has-total-2
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert
+          [:implies
+           [:= [:get [:var :state] :applied-2] 1]
+           [:>= [:get [:var :state] :total-2] 1]],
+          :targets #{:ansatz}},
+         :balance-never-decreases.close.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :open]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on {:transition :caixa/close, :input {}},
+          :targets #{:ansatz}},
+         :reject-changes-nothing.4
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 2}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.replay-r1.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.reject-closed.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.reject-closed.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 1}},
+          :targets #{:ansatz}},
+         :replay-changes-nothing-1.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.apply-r2.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-2] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/apply-r2, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.replay-r2.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.apply-r1.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-1] 0]]],
+          :assert
+          [:>=
+           [:+ [:get [:var :state] :balance] 1]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/apply-r1, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :replay-changes-nothing-2.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :applied-once-1
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert [:<= [:get [:var :state] :applied-1] 1],
+          :targets #{:ansatz}},
+         :applied-is-final-1.replay-r2.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :reject-changes-nothing.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 1}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.apply-r1.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-1] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/apply-r1, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.apply-r2.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-2] 0]]],
+          :assert
+          [:>=
+           [:+ [:get [:var :state] :balance] 1]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/apply-r2, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.reject-closed.3
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 1}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.reject-closed.4
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.replay-r1.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.reject-closed.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 1}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.reject-closed.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 1}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.replay-r2.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :total-in-range-2
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert [:<= [:get [:var :state] :total-2] 2],
+          :targets #{:ansatz}},
+         :applied-is-final-2.replay-r2.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.reject-closed.4
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.apply-r2.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-2] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:+ [:get [:var :state] :applied-2] 1]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:+ [:get [:var :state] :total-2] 1]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/apply-r2, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :reject-changes-nothing.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.replay-r1.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.close.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :open]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on {:transition :caixa/close, :input {}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.reject-closed.3
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 1}},
+          :targets #{:ansatz}},
+         :applied-once-2
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert [:<= [:get [:var :state] :applied-2] 1],
+          :targets #{:ansatz}},
+         :applied-is-final-1.close.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :open]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on {:transition :caixa/close, :input {}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.apply-r1.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-1] 0]]],
+          :assert
+          [:>=
+           [:+ [:get [:var :state] :balance] 2]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/apply-r1, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.reject-closed.3
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 1}},
+          :targets #{:ansatz}},
+         :unapplied-has-no-total-1
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert
+          [:implies
+           [:= [:get [:var :state] :applied-1] 0]
+           [:= [:get [:var :state] :total-1] 0]],
+          :targets #{:ansatz}},
+         :applied-is-final-1.replay-r1.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :unapplied-has-no-total-2
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert
+          [:implies
+           [:= [:get [:var :state] :applied-2] 0]
+           [:= [:get [:var :state] :total-2] 0]],
+          :targets #{:ansatz}},
+         :applied-is-final-2.replay-r1.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :eventually-closed
+         {:kind :leads-to,
+          :params {:state :caixa/state},
+          :when [:= [:get [:var :state] :status] :open],
+          :assert [:= [:get [:var :state] :status] :closed],
+          :targets #{:recife}},
+         :total-in-range-1
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert [:<= [:get [:var :state] :total-1] 2],
+          :targets #{:ansatz}},
+         :replay-changes-nothing-2.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :applied-has-total-1
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert
+          [:implies
+           [:= [:get [:var :state] :applied-1] 1]
+           [:>= [:get [:var :state] :total-1] 1]],
+          :targets #{:ansatz}},
+         :applied-is-final-1.replay-r2.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.apply-r2.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-2] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/apply-r2, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :balance-is-applied-total
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert
+          [:=
+           [:get [:var :state] :balance]
+           [:+
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-2]]],
+          :targets #{:ansatz}},
+         :open-has-no-close-mark
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert
+          [:implies
+           [:= [:get [:var :state] :status] :open]
+           [:= [:get [:var :state] :balance-at-close] 0]],
+          :targets #{:ansatz}},
+         :applied-is-final-2.reject-closed.4
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 2}},
+          :targets #{:ansatz}},
+         :closed-is-frozen
+         {:kind :invariant,
+          :params {:state :caixa/state},
+          :assert
+          [:implies
+           [:= [:get [:var :state] :status] :closed]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance-at-close]]],
+          :targets #{:ansatz}},
+         :applied-is-final-2.apply-r2.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-2] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:+ [:get [:var :state] :applied-2] 1]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:+ [:get [:var :state] :total-2] 2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/apply-r2, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.reject-closed.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 2}},
+          :targets #{:ansatz}},
+         :reject-changes-nothing.3
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 2, :amount 1}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.replay-r2.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-2] 1]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/replay-r2, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.apply-r1.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-1] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/apply-r1, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.replay-r1.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:>=
+           [:get [:var :state] :balance]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-2.reject-closed.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:= [:get [:var :state] :status] :closed]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-2] 1]
+           [:and
+            [:=
+             [:get [:var :state] :applied-2]
+             [:get [:var :state] :applied-2]]
+            [:=
+             [:get [:var :state] :total-2]
+             [:get [:var :state] :total-2]]]],
+          :checked-on
+          {:transition :caixa/reject-closed,
+           :input {:request 1, :amount 2}},
+          :targets #{:ansatz}},
+         :balance-never-decreases.apply-r2.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-2] 0]]],
+          :assert
+          [:>=
+           [:+ [:get [:var :state] :balance] 2]
+           [:get [:var :state] :balance]],
+          :checked-on
+          {:transition :caixa/apply-r2, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :replay-changes-nothing-1.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:>= [:get [:var :state] :applied-1] 1]],
+          :assert
+          [:and
+           [:=
+            [:get [:var :state] :status]
+            [:get [:var :state] :status]]
+           [:=
+            [:get [:var :state] :applied-1]
+            [:get [:var :state] :applied-1]]
+           [:=
+            [:get [:var :state] :total-1]
+            [:get [:var :state] :total-1]]
+           [:=
+            [:get [:var :state] :applied-2]
+            [:get [:var :state] :applied-2]]
+           [:=
+            [:get [:var :state] :total-2]
+            [:get [:var :state] :total-2]]
+           [:=
+            [:get [:var :state] :balance]
+            [:get [:var :state] :balance]]
+           [:=
+            [:get [:var :state] :balance-at-close]
+            [:get [:var :state] :balance-at-close]]],
+          :checked-on
+          {:transition :caixa/replay-r1, :input {:amount 1}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.apply-r1.2
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-1] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:+ [:get [:var :state] :applied-1] 1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:+ [:get [:var :state] :total-1] 2]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/apply-r1, :input {:amount 2}},
+          :targets #{:ansatz}},
+         :applied-is-final-1.apply-r1.1
+         {:kind :relation,
+          :params {:state :caixa/state},
+          :when
+          [:and
+           [:<= [:get [:var :state] :applied-1] 1]
+           [:<= [:get [:var :state] :applied-2] 1]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 0]
+            [:= [:get [:var :state] :total-1] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 0]
+            [:= [:get [:var :state] :total-2] 0]]
+           [:implies
+            [:= [:get [:var :state] :applied-1] 1]
+            [:>= [:get [:var :state] :total-1] 1]]
+           [:implies
+            [:= [:get [:var :state] :applied-2] 1]
+            [:>= [:get [:var :state] :total-2] 1]]
+           [:<= [:get [:var :state] :total-1] 2]
+           [:<= [:get [:var :state] :total-2] 2]
+           [:=
+            [:get [:var :state] :balance]
+            [:+
+             [:get [:var :state] :total-1]
+             [:get [:var :state] :total-2]]]
+           [:implies
+            [:= [:get [:var :state] :status] :closed]
+            [:=
+             [:get [:var :state] :balance]
+             [:get [:var :state] :balance-at-close]]]
+           [:implies
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :balance-at-close] 0]]
+           [:and
+            [:= [:get [:var :state] :status] :open]
+            [:= [:get [:var :state] :applied-1] 0]]],
+          :assert
+          [:implies
+           [:>= [:get [:var :state] :applied-1] 1]
+           [:and
+            [:=
+             [:+ [:get [:var :state] :applied-1] 1]
+             [:get [:var :state] :applied-1]]
+            [:=
+             [:+ [:get [:var :state] :total-1] 1]
+             [:get [:var :state] :total-1]]]],
+          :checked-on
+          {:transition :caixa/apply-r1, :input {:amount 1}},
+          :targets #{:ansatz}}},
+ :machines
+ #:caixa{:machine
+         {:state :caixa/state,
+          :initial
+          {:status :open,
+           :applied-1 0,
+           :total-1 0,
+           :applied-2 0,
+           :total-2 0,
+           :balance 0,
+           :balance-at-close 0},
+          :invariants
+          [:caixa/applied-once-1
+           :caixa/applied-once-2
+           :caixa/unapplied-has-no-total-1
+           :caixa/unapplied-has-no-total-2
+           :caixa/applied-has-total-1
+           :caixa/applied-has-total-2
+           :caixa/total-in-range-1
+           :caixa/total-in-range-2
+           :caixa/balance-is-applied-total
+           :caixa/closed-is-frozen
+           :caixa/open-has-no-close-mark],
+          :liveness [:caixa/eventually-closed],
+          :transitions
+          #:caixa{:apply-r1
+                  {:id :caixa/apply-r1,
+                   :state :caixa/state,
+                   :input :caixa/movement,
+                   :guard
+                   [:and
+                    [:= [:get [:var :state] :status] :open]
+                    [:= [:get [:var :state] :applied-1] 0]],
+                   :updates
+                   {:applied-1 [:+ [:get [:var :state] :applied-1] 1],
+                    :total-1
+                    [:+
+                     [:get [:var :state] :total-1]
+                     [:get [:var :input] :amount]],
+                    :balance
+                    [:+
+                     [:get [:var :state] :balance]
+                     [:get [:var :input] :amount]]},
+                   :input-domain [{:amount 1} {:amount 2}]},
+                  :apply-r2
+                  {:id :caixa/apply-r2,
+                   :state :caixa/state,
+                   :input :caixa/movement,
+                   :guard
+                   [:and
+                    [:= [:get [:var :state] :status] :open]
+                    [:= [:get [:var :state] :applied-2] 0]],
+                   :updates
+                   {:applied-2 [:+ [:get [:var :state] :applied-2] 1],
+                    :total-2
+                    [:+
+                     [:get [:var :state] :total-2]
+                     [:get [:var :input] :amount]],
+                    :balance
+                    [:+
+                     [:get [:var :state] :balance]
+                     [:get [:var :input] :amount]]},
+                   :input-domain [{:amount 1} {:amount 2}]},
+                  :close
+                  {:id :caixa/close,
+                   :state :caixa/state,
+                   :input :caixa/no-input,
+                   :guard [:= [:get [:var :state] :status] :open],
+                   :updates
+                   {:status :closed,
+                    :balance-at-close [:get [:var :state] :balance]},
+                   :fairness :weak,
+                   :input-domain [{}]},
+                  :reject-closed
+                  {:id :caixa/reject-closed,
+                   :state :caixa/state,
+                   :input :caixa/request,
+                   :guard [:= [:get [:var :state] :status] :closed],
+                   :updates {},
+                   :input-domain
+                   [{:request 1, :amount 1}
+                    {:request 1, :amount 2}
+                    {:request 2, :amount 1}
+                    {:request 2, :amount 2}]},
+                  :replay-r1
+                  {:id :caixa/replay-r1,
+                   :state :caixa/state,
+                   :input :caixa/movement,
+                   :guard [:>= [:get [:var :state] :applied-1] 1],
+                   :updates {},
+                   :input-domain [{:amount 1} {:amount 2}]},
+                  :replay-r2
+                  {:id :caixa/replay-r2,
+                   :state :caixa/state,
+                   :input :caixa/movement,
+                   :guard [:>= [:get [:var :state] :applied-2] 1],
+                   :updates {},
+                   :input-domain [{:amount 1} {:amount 2}]}},
+          :state-domain
+          [{:status :open,
+            :applied-1 0,
+            :total-1 0,
+            :applied-2 0,
+            :total-2 0,
+            :balance 0,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 0,
+            :total-1 0,
+            :applied-2 1,
+            :total-2 1,
+            :balance 1,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 0,
+            :total-1 0,
+            :applied-2 1,
+            :total-2 2,
+            :balance 2,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 1,
+            :total-1 1,
+            :applied-2 0,
+            :total-2 0,
+            :balance 1,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 1,
+            :total-1 1,
+            :applied-2 1,
+            :total-2 1,
+            :balance 2,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 1,
+            :total-1 1,
+            :applied-2 1,
+            :total-2 2,
+            :balance 3,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 1,
+            :total-1 2,
+            :applied-2 0,
+            :total-2 0,
+            :balance 2,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 1,
+            :total-1 2,
+            :applied-2 1,
+            :total-2 1,
+            :balance 3,
+            :balance-at-close 0}
+           {:status :open,
+            :applied-1 1,
+            :total-1 2,
+            :applied-2 1,
+            :total-2 2,
+            :balance 4,
+            :balance-at-close 0}
+           {:status :closed,
+            :applied-1 0,
+            :total-1 0,
+            :applied-2 0,
+            :total-2 0,
+            :balance 0,
+            :balance-at-close 0}
+           {:status :closed,
+            :applied-1 0,
+            :total-1 0,
+            :applied-2 1,
+            :total-2 1,
+            :balance 1,
+            :balance-at-close 1}
+           {:status :closed,
+            :applied-1 0,
+            :total-1 0,
+            :applied-2 1,
+            :total-2 2,
+            :balance 2,
+            :balance-at-close 2}
+           {:status :closed,
+            :applied-1 1,
+            :total-1 1,
+            :applied-2 0,
+            :total-2 0,
+            :balance 1,
+            :balance-at-close 1}
+           {:status :closed,
+            :applied-1 1,
+            :total-1 1,
+            :applied-2 1,
+            :total-2 1,
+            :balance 2,
+            :balance-at-close 2}
+           {:status :closed,
+            :applied-1 1,
+            :total-1 1,
+            :applied-2 1,
+            :total-2 2,
+            :balance 3,
+            :balance-at-close 3}
+           {:status :closed,
+            :applied-1 1,
+            :total-1 2,
+            :applied-2 0,
+            :total-2 0,
+            :balance 2,
+            :balance-at-close 2}
+           {:status :closed,
+            :applied-1 1,
+            :total-1 2,
+            :applied-2 1,
+            :total-2 1,
+            :balance 3,
+            :balance-at-close 3}
+           {:status :closed,
+            :applied-1 1,
+            :total-1 2,
+            :applied-2 1,
+            :total-2 2,
+            :balance 4,
+            :balance-at-close 4}],
+          :terminal [:= [:get [:var :state] :status] :closed],
+          :commands {}}},
+ :domain/id :probe/caixa,
+ :metadata
+ {:source :protobuf,
+  :proto/files
+  ["behaviour/caixa.proto" "hive/domain/v1/options.proto"],
+  :proto/packages ["caixa" "hive.domain.v1"]}}

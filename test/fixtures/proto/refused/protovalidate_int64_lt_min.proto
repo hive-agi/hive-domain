@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// No int64 lies below the smallest one.
+message RefusedInt64LtMin {
+  int64 value = 1 [(buf.validate.field).int64.lt = -9223372036854775808];
+}

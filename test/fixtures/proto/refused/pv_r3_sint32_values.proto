@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// H1: sint32 rule values at the int32 edges, read through declared.
+message PvR3Sint32Values {
+  sint32 v = 1 [(buf.validate.field).sint32 = {gt: -2147483648, lt: 2147483647, in: [-1, 1073741824, -1073741825, 0]}];
+}

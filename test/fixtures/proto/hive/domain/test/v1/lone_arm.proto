@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+// A oneof of a single arm beside a wide one. Held to at-most-one, the single
+// arm constrains nothing, so no sum carries it; it still shapes the sampling
+// cases the wide group brings into the schema.
+message LoneArm {
+  string id = 1;
+
+  oneof lone {
+    string only = 2;
+  }
+
+  oneof wide {
+    int32 w0 = 10;
+    int32 w1 = 11;
+    int32 w2 = 12;
+    int32 w3 = 13;
+    int32 w4 = 14;
+    int32 w5 = 15;
+    int32 w6 = 16;
+    int32 w7 = 17;
+    int32 w8 = 18;
+    int32 w9 = 19;
+  }
+}
+
+// A oneof declared out of number order, with a plain field between its arms:
+// the fields of the record follow the numbers, the variants of the sum follow
+// the declaration.
+message ScatteredArms {
+  oneof choice {
+    string late = 30;
+    string early = 10;
+  }
+
+  string between = 20;
+}

@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// Interaction of the two fix rounds: an int32 rule on a fixed64 field is a type mismatch before any reader runs.
+message PvR1MismatchFixed64Int32 {
+  fixed64 v = 1 [(buf.validate.field).int32.gt = 3];
+}

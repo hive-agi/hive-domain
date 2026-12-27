@@ -1,0 +1,7 @@
+{:lib io.github.hive-agi/hive-domain
+ :minor 1
+ :license {:name "LicenseRef-MITNC-1.1"
+           :url "https://github.com/hive-agi/hive-domain/blob/main/LICENSE"}
+ :scm-url "https://github.com/hive-agi/hive-domain"
+ :src-dirs ["src" "resources"]
+ :publish :clojars}

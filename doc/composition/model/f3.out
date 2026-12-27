@@ -1,0 +1,1 @@
+F3 {:states 10060, :edges 47417, :dead 65} :violated (:P1b-1 :P1b-2 :P1b-3) :dead-sample nil

@@ -1,0 +1,5 @@
+;; Tells hive-domain where the spec is. `:namespace` box-office in
+;; `:output-dir` src is the file src/box_office.cljc. The `prove` task writes
+;; its evidence into the same directory.
+{:namespace  box-office
+ :output-dir "src"}

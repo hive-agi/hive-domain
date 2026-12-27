@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package hive.domain.wiretest.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Round-trip fixture of `hive-domain.protojure`: every spelling the bridge
+// translates, in one file. The Protojure namespace
+// `test-protojure/hive/domain/wiretest/v1.cljc` is generated from it and
+// checked in, because CI has protoc and not protoc-gen-clojure. After a change
+// here, regenerate it:
+//
+//   protoc --clojure_out=test-protojure -I test-protojure/proto \
+//     hive/domain/wiretest/v1/parcel.proto
+
+// An alias of a number that is not zero.
+enum Route {
+  option allow_alias = true;
+
+  ROUTE_UNSPECIFIED = 0;
+  ROUTE_ROAD = 1;
+  ROUTE_TRUCK = 1;
+  ROUTE_AIR = 2;
+}
+
+// A value of the business at zero, declared after the sentinel.
+enum Urgency {
+  option allow_alias = true;
+
+  URGENCY_UNSPECIFIED = 0;
+  URGENCY_NORMAL = 0;
+  URGENCY_HIGH = 1;
+}
+
+// A value of the business at zero, declared before the sentinel.
+enum Grade {
+  option allow_alias = true;
+
+  GRADE_PLAIN = 0;
+  GRADE_UNSPECIFIED = 0;
+  GRADE_FRAGILE = 1;
+}
+
+message Address {
+  string street = 1;
+  Route via = 2;
+}
+
+message Parcel {
+  string id = 1;
+  Route route = 2;
+  Urgency urgency = 3;
+  Grade grade = 4;
+  repeated Route legs = 5;
+  map<string, Route> by_hub = 6;
+
+  // One member of each kind the bridge treats on its own.
+  oneof destination {
+    string locker = 7;
+    int64 counter = 8;
+    Address address = 9;
+    Route transit = 10;
+    google.protobuf.Timestamp pickup_at = 11;
+    bool returned = 12;
+  }
+
+  oneof payer {
+    string sender_tax_id = 13;
+    Address invoice_to = 14;
+  }
+
+  Address origin = 15;
+  repeated Address stops = 16;
+
+  // Names that are not lower_snake_case: Protojure keeps their case and every
+  // underscore, and the DomainSpec does not.
+  repeated string scanCodes = 17;
+  Route plannedRoute = 18;
+  oneof handedTo {
+    string neighbourName = 19;
+    Address pickup__point = 20;
+  }
+
+  repeated int64 weights = 21;
+}

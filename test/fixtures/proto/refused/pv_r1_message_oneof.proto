@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D3: a message-level oneof rule (at most one, here exactly one, of a and b)
+// is refused.
+message PvR1MessageOneof {
+  option (buf.validate.message).oneof = {fields: ["a", "b"], required: true};
+  int32 a = 1;
+  int32 b = 2;
+}

@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package hive.domain.v1;
+option go_package = "github.com/hive-agi/hive-domain/proto/hive/domain/v1;domainv1";
+option java_package = "com.hive_agi.domain.v1";
+option java_multiple_files = true;
+
+// Every expression below is the portable hive-domain Expr AST in EDN notation,
+// exactly like guard, updates and law in options.proto. There is no second
+// expression evaluator. The structural tree is protobuf, authored as protobuf
+// JSON in a file named by the RPC's refinement_tree option.
+message RefinementContract {
+  repeated string params = 1;
+  string pre = 2;
+  string post = 3;
+  repeated string frame = 4;
+  string result = 5;
+  map<string, string> effect = 6;
+}
+
+message RefinementTree {
+  RefinementStmt stmt = 1;
+  // Expression evaluated in the final state and returned by defrefined.
+  string result = 2;
+}
+
+message RefinementStmt {
+  oneof node {
+    RefinementSkip skip = 1;
+    RefinementAssign assign = 2;
+    RefinementSeq seq = 3;
+    RefinementChoice choice = 4;
+    RefinementLoop loop = 5;
+    RefinementCall call = 6;
+    RefinementHole hole = 7;
+    RefinementWeaken weaken = 8;
+    RefinementStrengthen strengthen = 9;
+  }
+}
+message RefinementSkip {}
+message RefinementHole { string id = 1; }
+message RefinementAssign { map<string, string> bindings = 1; }
+message RefinementSeq {
+  RefinementStmt first = 1;
+  string midpoint = 2;
+  RefinementStmt then = 3;
+}
+message RefinementChoice {
+  repeated RefinementBranch branches = 1;
+}
+message RefinementBranch {
+  string guard = 1;
+  RefinementStmt stmt = 2;
+}
+message RefinementLoop {
+  string guard = 1;
+  string invariant = 2;
+  string variant = 3;
+  RefinementStmt body = 4;
+}
+message RefinementCall {
+  string operation = 1;
+  map<string, string> args = 2;
+  string into = 3;
+}
+message RefinementWeaken {
+  string pre = 1;
+  RefinementStmt stmt = 2;
+}
+message RefinementStrengthen {
+  string post = 1;
+  RefinementStmt stmt = 2;
+}

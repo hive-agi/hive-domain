@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// G1: an empty repeated rule message on a map field.
+message PvR2EmptyRepeatedOnMap {
+  map<string, int32> v = 1 [(buf.validate.field).repeated = {}];
+}

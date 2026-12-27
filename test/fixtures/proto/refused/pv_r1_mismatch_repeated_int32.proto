@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D5: a scalar rule on a repeated field (not under repeated.items) is a rule type mismatch, refused.
+message PvR1MismatchRepeatedInt32 {
+  repeated int32 v = 1 [(buf.validate.field).int32.gte = 3];
+}

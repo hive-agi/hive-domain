@@ -1,0 +1,1 @@
+quint typecheck counter_behaviour.qnt

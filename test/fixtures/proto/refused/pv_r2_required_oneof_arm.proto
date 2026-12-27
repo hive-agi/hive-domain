@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// E2: required = true on an arm of a real oneof says that arm must be the
+// one set. Under no oneof policy the arm is a required key; under a held
+// policy the sum needs every arm optional, so the rule is refused by name.
+message PvR2RequiredOneofArm {
+  oneof o {
+    string v = 1 [(buf.validate.field).required = true];
+    int32 w = 2;
+  }
+  // a proto3 optional field sits in a synthetic oneof; it is no arm
+  optional string s = 3 [(buf.validate.field).required = true];
+}

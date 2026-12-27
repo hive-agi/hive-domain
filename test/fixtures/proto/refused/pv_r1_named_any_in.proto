@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/any.proto";
+
+// D13: refused by its own name, any.in.
+message PvR1NamedAnyIn {
+  google.protobuf.Any v = 1 [(buf.validate.field).any.in = "type.googleapis.com/x"];
+}

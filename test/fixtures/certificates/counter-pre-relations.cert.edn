@@ -1,0 +1,24 @@
+{:certificate/format 1
+ :hive-domain/version "test-1"
+ :machine :c/counter
+ :machine-hash "sha256:dde62ddacddbd1bc08c7a321ff54b61b111f674239684a65fc3e5e5c5a3f7a99"
+ :source {:spec hive-domain.certificate-test/counter-spec, :machine :c/counter, :out "test/fixtures/certificates/counter-pre-relations.cert.edn"}
+ :states
+ [{:c/n 0, :c/done false}
+  {:c/n 1, :c/done false}
+  {:c/n 2, :c/done false}
+  {:c/n 3, :c/done false}
+  {:c/n 3, :c/done true}]
+ :parents
+ [nil
+  [0 :c/inc :go]
+  [1 :c/inc :go]
+  [2 :c/inc :go]
+  [3 :c/finish :go]]
+ :ranks {:c/eventually-done [4 3 2 1 0]}
+ :mutants
+ [{:transition :c/finish, :dropped [:not [:get [:var :state] :c/done]], :verdict :survived, :mutant-hash "sha256:e87fc3d14ad1acec49fa5ae93df362055019b57e1bc61e0ed4e593690494249a"}
+  {:transition :c/finish, :dropped [:= [:get [:var :state] :c/n] 3], :verdict :killed, :witness {:kind :invariant, :invariant :c/done-at-three, :trace [[:c/finish :go]]}}
+  {:transition :c/inc, :dropped [:not [:get [:var :state] :c/done]], :verdict :survived, :mutant-hash "sha256:0f620efea6b0c114a70f1b6b935f29f0cf1af4e326a38f8ce168594cb848021d"}
+  {:transition :c/inc, :dropped [:< [:get [:var :state] :c/n] 3], :verdict :killed, :witness {:kind :domain-exit, :trace [[:c/inc :go] [:c/inc :go] [:c/inc :go]], :exit [:c/inc :go]}}
+  {:transition :c/reset, :dropped [:get [:var :state] :c/done], :verdict :survived, :mutant-hash "sha256:01fac996e79203f031f6c8ff01890f4ba8aa1a5675ebe54470aa55d017ab6184"}]}

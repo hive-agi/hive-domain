@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D5: a scalar rule on a map field (not under map.keys or map.values) is a rule type mismatch, refused.
+message PvR1MismatchMapString {
+  map<string, int32> v = 1 [(buf.validate.field).string.min_len = 1];
+}

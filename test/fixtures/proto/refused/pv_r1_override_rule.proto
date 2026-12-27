@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D7: valid alone. With a domain-gen.edn :overrides entry that gives `value`
+// a schema, two sources constrain one value, so generation is refused.
+message PvR1OverrideRule {
+  int64 value = 1 [(buf.validate.field).int64.gte = 10];
+  int64 other = 2;
+}

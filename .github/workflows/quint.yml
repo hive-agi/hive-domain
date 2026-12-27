@@ -1,0 +1,188 @@
+name: quint
+
+# The Quint toolchain, exercised on a fixture model so a change to it cannot rot
+# unnoticed. This is a toolchain job, not a domain model: it proves that Quint,
+# Node, a JDK, TLC and the ~/.quint tool cache all work on this runner, and that
+# a violated invariant still reports a counterexample.
+#
+# ~/.quint is cached: Quint downloads Apalache (about 188 MB) and a Rust
+# evaluator there on first use, and a check must neither re-download each run nor
+# depend on the network staying up. The key is derived from QUINT_VERSION in one
+# step, so bumping the pin above invalidates the cache without a second place to
+# remember and without downloading the tools here to find out.
+#
+# Every quint command runs with stdin closed: `verify --temporal` on the Apalache
+# back end asks a yes/no question on stdin and hangs an unattended run.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: quint-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The one place the version is written. The cache key is derived from it.
+  QUINT_VERSION: '0.35.0'
+
+jobs:
+  quint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Facts first, so a red run says what the image lacks instead of failing
+      # inside an install step with no context.
+      - name: Runner facts
+        run: |
+          set -uo pipefail
+          echo "kernel:  $(uname -srm)"
+          echo "cpus:    $(nproc)"
+          echo "memory:  $(awk '/MemTotal/ {printf "%d MiB", $2/1024}' /proc/meminfo)"
+          echo "disk:    $(df -h "$HOME" | awk 'NR==2 {print $4}') free on HOME"
+          for c in node npm java curl git; do
+            if command -v "$c" >/dev/null 2>&1; then
+              echo "$c: $(command -v "$c")"
+            else
+              echo "$c: MISSING"
+            fi
+          done
+          node --version 2>/dev/null || true
+          npm --version 2>/dev/null || true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node
+        run: |
+          set -euo pipefail
+          need=22
+          have=$(node --version 2>/dev/null | tr -d 'v' | cut -d. -f1 || true)
+          if [ -n "${have:-}" ] && [ "$have" -ge "$need" ]; then
+            echo "node $(node --version) already present"
+            exit 0
+          fi
+          echo "node ${have:-absent} is below $need; installing from nodejs.org"
+          ver=$(curl -fsSL https://nodejs.org/dist/latest-v${need}.x/ \
+                  | grep -oE "node-v${need}\.[0-9]+\.[0-9]+-linux-x64\.tar\.xz" \
+                  | head -1)
+          [ -n "$ver" ] || { echo "no linux-x64 build for node $need"; exit 1; }
+          curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/latest-v${need}.x/$ver"
+          sudo mkdir -p /opt/node && sudo tar -xJf /tmp/node.tar.xz -C /opt/node \
+            --strip-components=1
+          sudo ln -sf /opt/node/bin/node /usr/local/bin/node
+          sudo ln -sf /opt/node/bin/npm /usr/local/bin/npm
+          sudo ln -sf /opt/node/bin/npx /usr/local/bin/npx
+          node --version
+          npm --version
+
+      # A cold miss is the point of the first run; a broken cache service must
+      # not turn the job red, so this step may fail on its own.
+      - name: Derive the cache key from the pin
+        id: quint-key
+        run: |
+          echo "prefix=quint-tools-${QUINT_VERSION}-" >> "$GITHUB_OUTPUT"
+          echo "key=quint-tools-${QUINT_VERSION}-${{ runner.os }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Quint tool cache
+        id: quint-cache
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: ~/.quint
+          key: ${{ steps.quint-key.outputs.key }}
+          # Not ${QUINT_VERSION}: a `with:` input does not expand the
+          # environment, the step output must carry it.
+          restore-keys: |
+            ${{ steps.quint-key.outputs.prefix }}
+
+      - name: Install Quint ${{ env.QUINT_VERSION }}
+        run: |
+          set -euo pipefail
+          started=$(date +%s)
+          npm install --prefix "$RUNNER_TEMP/quint" \
+            "@informalsystems/quint@${QUINT_VERSION}"
+          echo "quint install: $(( $(date +%s) - started ))s"
+          "$RUNNER_TEMP/quint/node_modules/.bin/quint" --version
+
+      # Warm the tool cache deliberately, so the timed checks below are about
+      # checking and not about a 188 MB download on the clock.
+      - name: Warm the tool cache
+        run: |
+          set -euo pipefail
+          started=$(date +%s)
+          cd test/fixtures/quint
+          # `--version` does not touch ~/.quint; a throwaway verify does.
+          "$RUNNER_TEMP/quint/node_modules/.bin/quint" verify \
+            --backend tlc --main counter --invariant invBounds counter.qnt \
+            < /dev/null > /dev/null 2>&1 || true
+          echo "warm (download if cold): $(( $(date +%s) - started ))s"
+          du -sh "$HOME/.quint" 2>/dev/null || echo "no ~/.quint"
+
+      - name: Typecheck the fixture
+        run: |
+          set -euo pipefail
+          cd test/fixtures/quint
+          started=$(date +%s)
+          "$RUNNER_TEMP/quint/node_modules/.bin/quint" typecheck counter.qnt \
+            < /dev/null
+          echo "typecheck: $(( $(date +%s) - started ))s"
+
+      # Exit status alone is not proof: a missing JDK, a TLC crash or a parse
+      # error can fail without ever checking anything. Each verdict therefore
+      # has to be present in the output as well, teed so a red run carries the
+      # reason. Quint prints "[ok] No violation found" when the graph is
+      # exhausted, and "[violation] Found an issue" plus "error: found a
+      # counterexample" when an invariant breaks. (The invariant's own name is
+      # not echoed: TLC reports its internal `q_inv`, not `invBounds`.)
+      - name: Verify the invariant that holds
+        run: |
+          set -euo pipefail
+          cd test/fixtures/quint
+          log="$RUNNER_TEMP/invBounds.log"
+          started=$(date +%s)
+          set +e
+          "$RUNNER_TEMP/quint/node_modules/.bin/quint" verify \
+            --backend tlc --main counter --invariant invBounds counter.qnt \
+            < /dev/null 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "verify invBounds: $(( $(date +%s) - started ))s, exit $status"
+          [ "$status" -eq 0 ] || { echo "expected exit 0, got $status"; exit 1; }
+          grep -qF '[ok] No violation found' "$log" || {
+            echo "no success marker: the run exited 0 without checking invBounds"
+            exit 1
+          }
+
+      - name: Verify the invariant that is violated
+        run: |
+          set -euo pipefail
+          cd test/fixtures/quint
+          log="$RUNNER_TEMP/invNeverTwo.log"
+          started=$(date +%s)
+          set +e
+          "$RUNNER_TEMP/quint/node_modules/.bin/quint" verify \
+            --backend tlc --main counter --invariant invNeverTwo counter.qnt \
+            < /dev/null 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "verify invNeverTwo: $(( $(date +%s) - started ))s, exit $status"
+          # 1 is the counterexample exit status. Anything else (0 included) means
+          # the check did not do its job: 0 would be a silent false pass.
+          [ "$status" -eq 1 ] || {
+            echo "expected counterexample exit 1, got $status"
+            exit 1
+          }
+          # ...and 1 on its own also covers a missing JDK or a TLC crash, so the
+          # verdict has to be in the transcript too.
+          for marker in '[violation] Found an issue' 'error: found a counterexample'; do
+            grep -qF "$marker" "$log" || {
+              echo "exit 1 without the marker '$marker': not a counterexample"
+              exit 1
+            }
+          done

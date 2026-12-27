@@ -1,0 +1,3 @@
+;; The core emitters of this jar: {language var-symbol}, read by
+;; hive-domain.emit.web/installed. The jar of another language brings its own file.
+{:cljc hive-domain.emit.web.cljc/emitter}

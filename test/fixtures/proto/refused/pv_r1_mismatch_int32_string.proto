@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D5: a string rule on an int32 field is a rule type mismatch, refused.
+message PvR1MismatchInt32String {
+  int32 v = 1 [(buf.validate.field).string.min_len = 3];
+}

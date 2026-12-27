@@ -1,0 +1,158 @@
+{:balance
+ {:status :lowered,
+  :law :demo/balance,
+  :theorem demo_balance,
+  :params
+  [state_bazaar_parcela_due_cents
+   :-
+   Int
+   state_bazaar_parcela_paid_cents
+   :-
+   Int],
+  :prop
+  (>=
+   Int
+   (- state_bazaar_parcela_due_cents state_bazaar_parcela_paid_cents)
+   0),
+  :tactics [(omega)],
+  :binders
+  {[:state :bazaar.parcela/due-cents] state_bazaar_parcela_due_cents,
+   [:state :bazaar.parcela/paid-cents]
+   state_bazaar_parcela_paid_cents}},
+ :bounded-balance
+ {:status :lowered,
+  :law :demo/bounded,
+  :theorem demo_bounded,
+  :params
+  [state_bazaar_parcela_due_cents
+   :-
+   Int
+   state_bazaar_parcela_paid_cents
+   :-
+   Int],
+  :prop
+  (=>
+   (>= Int state_bazaar_parcela_due_cents 0)
+   (=>
+    (>= Int state_bazaar_parcela_paid_cents 0)
+    (=>
+     (<= Int state_bazaar_parcela_paid_cents 500)
+     (>=
+      Int
+      (-
+       state_bazaar_parcela_due_cents
+       state_bazaar_parcela_paid_cents)
+      0)))),
+  :tactics [(intro h0) (intro h1) (intro h2) (omega)],
+  :binders
+  {[:state :bazaar.parcela/due-cents] state_bazaar_parcela_due_cents,
+   [:state :bazaar.parcela/paid-cents]
+   state_bazaar_parcela_paid_cents},
+  :bounds
+  {[:state :bazaar.parcela/due-cents] {:min 0},
+   [:state :bazaar.parcela/paid-cents] {:min 0, :max 500}}},
+ :chain
+ {:status :lowered,
+  :law :demo/chain,
+  :theorem demo_chain,
+  :params [a :- Int b :- Int c :- Int],
+  :prop (And (< Int a b) (< Int b c)),
+  :tactics [(constructor) (omega) (omega)],
+  :binders {[:a] a, [:b] b, [:c] c}},
+ :chain-not-equal
+ {:status :lowered,
+  :law :demo/chain-neq,
+  :theorem demo_chain_neq,
+  :params [a :- Int b :- Int],
+  :prop (Not (And (= Int a b) (= Int b 1))),
+  :tactics [(omega)],
+  :binders {[:a] a, [:b] b}},
+ :conjunction
+ {:status :lowered,
+  :law :demo/range,
+  :theorem demo_range,
+  :params [x :- Int],
+  :prop (And (<= Int x 10) (> Int x 0)),
+  :tactics [(constructor) (omega) (omega)],
+  :binders {[:x] x}},
+ :float-refused
+ {:status :unsupported,
+  :reason :non-integer-literal,
+  :value 1.5,
+  :law :demo/float},
+ :if-proposition
+ {:status :lowered,
+  :law :demo/if-prop,
+  :theorem demo_if_prop,
+  :params [x :- Int y :- Int],
+  :prop
+  (And
+   (=> (< Int x 0) (= Int y 0))
+   (=> (Not (< Int x 0)) (= Int 0 0))),
+  :tactics [(constructor) (intro h0) (omega) (intro h1) (omega)],
+  :binders {[:x] x, [:y] y}},
+ :if-split
+ {:status :lowered,
+  :law :demo/if,
+  :theorem demo_if,
+  :params [x :- Int],
+  :prop
+  (And
+   (=> (< Int x 0) (<= Int 0 10))
+   (=> (Not (< Int x 0)) (<= Int x 10))),
+  :tactics [(constructor) (intro h0) (omega) (intro h1) (omega)],
+  :binders {[:x] x}},
+ :implication
+ {:status :lowered,
+  :law :demo/implies,
+  :theorem demo_implies,
+  :params [x :- Int],
+  :prop (=> (> Int x 0) (>= Int (* x 2) x)),
+  :tactics [(intro h0) (omega)],
+  :binders {[:x] x}},
+ :integer-membership
+ {:status :lowered,
+  :law :demo/in,
+  :theorem demo_in,
+  :params [x :- Int],
+  :prop (Or (= Int x 1) (= Int x 3)),
+  :tactics [(omega)],
+  :binders {[:x] x}},
+ :max-split
+ {:status :lowered,
+  :law :demo/max,
+  :theorem demo_max,
+  :params [x :- Int y :- Int],
+  :prop
+  (And
+   (=> (>= Int x y) (>= Int x x))
+   (=> (Not (>= Int x y)) (>= Int y x))),
+  :tactics [(constructor) (intro h0) (omega) (intro h1) (omega)],
+  :binders {[:x] x, [:y] y}},
+ :min-split
+ {:status :lowered,
+  :law :demo/min,
+  :theorem demo_min,
+  :params [s_k :- Int],
+  :prop
+  (And
+   (=> (<= Int 1 2) (= Int s_k 1))
+   (=> (Not (<= Int 1 2)) (= Int s_k 2))),
+  :tactics [(constructor) (intro h0) (omega) (intro h1) (omega)],
+  :binders {[:s :k] s_k}},
+ :product-refused
+ {:status :unsupported,
+  :reason :nonlinear-product,
+  :operator :*,
+  :law :demo/product},
+ :symbolic-member-refused
+ {:status :unsupported,
+  :reason :non-integer-literal,
+  :value :a,
+  :law :demo/symbol},
+ :term-as-proposition-refused
+ {:status :unsupported,
+  :reason :unsupported-operator,
+  :operator :+,
+  :position :prop,
+  :law :demo/term}}

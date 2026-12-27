@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// H1: a sint32 rule at the int32 minimum on an Int32Value field is a type mismatch.
+message PvR3Sint32OnWrapper {
+  google.protobuf.Int32Value h = 1 [(buf.validate.field).sint32.lt = -2147483648];
+}

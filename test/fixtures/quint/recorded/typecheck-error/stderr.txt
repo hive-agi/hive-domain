@@ -1,0 +1,11 @@
+
+ Error [QNT000]: Couldn't unify int and str
+Trying to unify int and str
+Trying to unify (int, int) => bool and (int, str) => _t4
+
+
+  at /work/hive-domain/test/fixtures/quint/type_error.qnt:15:17
+  15:   val bounded = value <= "three"
+                      ^^^^^^^^^^^^^^^^
+
+error: typechecking failed

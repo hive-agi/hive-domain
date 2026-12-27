@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+// An imported contract, referenced from wire.proto, so a field's :ref resolves
+// to a domain id that lives in another file.
+message WireStamp {
+  int64 nanos = 1;
+}

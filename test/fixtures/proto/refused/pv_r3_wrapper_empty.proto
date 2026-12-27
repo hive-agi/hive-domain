@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// H4: an empty rule message of the wrapper own family renders as the field
+// without any rule (the twin field w).
+message PvR3WrapperEmpty {
+  google.protobuf.Int32Value v = 1 [(buf.validate.field).int32 = {}];
+  google.protobuf.Int32Value w = 2;
+}

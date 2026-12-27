@@ -1,0 +1,95 @@
+name: release-emit-python
+
+# Publishes io.github.hive-agi/hive-domain-emit-python from modules/emit-python/,
+# a second coordinate from this repository with versions of its own. release.yml
+# does not see it: its `paths:` name src/, resources/, deps.edn and test/ at the
+# root, and its tags are v*, while these are emit-python-v*.
+#
+# modules/emit-python/VERSION is the version that ships, with no implicit bump,
+# and an edit of that file on main is what releases. A version already in the
+# registry is skipped by `deploy`, and then no tag is made.
+#
+# ORDER: the module names a version of hive-domain, which has to be in the
+# registry first. When it is not, this run stops at "The core it names is
+# published" and nothing is published: start it again by hand after release.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/emit-python/VERSION'
+  workflow_dispatch:
+
+concurrency:
+  group: release-emit-python-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ github.server_url == 'https://github.com' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.16'
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: The core it names is published
+        working-directory: modules/emit-python
+        run: clojure -P
+
+      # Before the deploy: a published version cannot be replaced. Against the core
+      # of this commit, then against the published one, which is what a consumer
+      # gets.
+      - name: Tests against the core of this tree
+        run: scripts/emitter-tests.sh python
+
+      - name: The jar loads on the published core
+        working-directory: modules/emit-python
+        run: |
+          clojure -M -e "(require 'hive-domain.emit.web) (assert ((resolve 'hive-domain.emit.web/emitter) :python))"
+
+      - name: Deploy
+        env:
+          # hive-build reads CLOJARS_PASSWORD; the org secret is
+          # CLOJARS_DEPLOY_TOKEN.
+          CLOJARS_USERNAME: ${{ secrets.CLOJARS_USERNAME }}
+          CLOJARS_PASSWORD: ${{ secrets.CLOJARS_DEPLOY_TOKEN }}
+        working-directory: modules/emit-python
+        run: |
+          set -euo pipefail
+          clojure -T:build deploy | tee /tmp/deploy-emit-python.log
+
+      - name: Tag the version this run published
+        run: |
+          set -euo pipefail
+          if ! grep -q '^Deployed ' /tmp/deploy-emit-python.log; then
+            echo "deploy published nothing (already in the registry); no tag."
+            exit 0
+          fi
+          VER=$(tr -d '[:space:]' < modules/emit-python/VERSION)
+          git config user.name  "hive-ci"
+          git config user.email "ci@hive-agi.local"
+          git tag -a "emit-python-v$VER" -m "release hive-domain-emit-python $VER"
+          git push origin "refs/tags/emit-python-v$VER"

@@ -1,0 +1,305 @@
+{:bundle/version 1,
+ :certificates
+ {:refine/s.1.assign
+  {:artifact
+   "sha256:ebad48705ff73dd4a4f67f13a48beeb26944d83a57befe86f95ec29a4557519d",
+   :law-id :refine/s.1.assign,
+   :params [present_ :- Int schema_valid_ :- Int hash_matches_ :- Int],
+   :prop
+   (=>
+    (>= Int present_ 0)
+    (=>
+     (<= Int present_ 1)
+     (=>
+      (>= Int schema_valid_ 0)
+      (=>
+       (<= Int schema_valid_ 1)
+       (=>
+        (>= Int hash_matches_ 0)
+        (=>
+         (<= Int hash_matches_ 1)
+         (=>
+          (And (= Int 0 0) (Not (= Int present_ 1)))
+          (And
+           (And
+            (=> (Not (= Int present_ 1)) (= Int 0 0))
+            (=>
+             (And
+              (= Int present_ 1)
+              (Or
+               (Not (= Int schema_valid_ 1))
+               (Not (= Int hash_matches_ 1))))
+             (= Int 0 1)))
+           (=>
+            (And
+             (And (= Int present_ 1) (= Int schema_valid_ 1))
+             (= Int hash_matches_ 1))
+            (= Int 0 1)))))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0)
+    (intro h1)
+    (intro h2)
+    (intro h3)
+    (intro h4)
+    (intro h5)
+    (intro h6)
+    (constructor)
+    (constructor)
+    (intro h7)
+    (omega)
+    (intro h8)
+    (omega)
+    (intro h9)
+    (omega)],
+   :theorem refine_51e4e9588516_s_1_assign},
+  :refine/s.2.assign
+  {:artifact
+   "sha256:8b7822e8048513beb5f7afe5eba9b46e67676ef3a8ff334fcbd3bdfa6d4a3757",
+   :law-id :refine/s.2.assign,
+   :params [present_ :- Int schema_valid_ :- Int hash_matches_ :- Int],
+   :prop
+   (=>
+    (>= Int present_ 0)
+    (=>
+     (<= Int present_ 1)
+     (=>
+      (>= Int schema_valid_ 0)
+      (=>
+       (<= Int schema_valid_ 1)
+       (=>
+        (>= Int hash_matches_ 0)
+        (=>
+         (<= Int hash_matches_ 1)
+         (=>
+          (And
+           (= Int 0 0)
+           (And (= Int present_ 1) (Not (= Int schema_valid_ 1))))
+          (And
+           (And
+            (=> (Not (= Int present_ 1)) (= Int 0 1))
+            (=>
+             (And
+              (= Int present_ 1)
+              (Or
+               (Not (= Int schema_valid_ 1))
+               (Not (= Int hash_matches_ 1))))
+             (= Int 0 0)))
+           (=>
+            (And
+             (And (= Int present_ 1) (= Int schema_valid_ 1))
+             (= Int hash_matches_ 1))
+            (= Int 0 1)))))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0)
+    (intro h1)
+    (intro h2)
+    (intro h3)
+    (intro h4)
+    (intro h5)
+    (intro h6)
+    (constructor)
+    (constructor)
+    (intro h7)
+    (omega)
+    (intro h8)
+    (omega)
+    (intro h9)
+    (omega)],
+   :theorem refine_51e4e9588516_s_2_assign},
+  :refine/s.3.assign
+  {:artifact
+   "sha256:8e4504ee2d52fcaf0c0630700b5686a0bffa2cc1a43523ba12610c7f12b6eaba",
+   :law-id :refine/s.3.assign,
+   :params [present_ :- Int schema_valid_ :- Int hash_matches_ :- Int],
+   :prop
+   (=>
+    (>= Int present_ 0)
+    (=>
+     (<= Int present_ 1)
+     (=>
+      (>= Int schema_valid_ 0)
+      (=>
+       (<= Int schema_valid_ 1)
+       (=>
+        (>= Int hash_matches_ 0)
+        (=>
+         (<= Int hash_matches_ 1)
+         (=>
+          (And
+           (= Int 0 0)
+           (And
+            (And (= Int present_ 1) (= Int schema_valid_ 1))
+            (Not (= Int hash_matches_ 1))))
+          (And
+           (And
+            (=> (Not (= Int present_ 1)) (= Int 0 1))
+            (=>
+             (And
+              (= Int present_ 1)
+              (Or
+               (Not (= Int schema_valid_ 1))
+               (Not (= Int hash_matches_ 1))))
+             (= Int 0 0)))
+           (=>
+            (And
+             (And (= Int present_ 1) (= Int schema_valid_ 1))
+             (= Int hash_matches_ 1))
+            (= Int 0 1)))))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0)
+    (intro h1)
+    (intro h2)
+    (intro h3)
+    (intro h4)
+    (intro h5)
+    (intro h6)
+    (constructor)
+    (constructor)
+    (intro h7)
+    (omega)
+    (intro h8)
+    (omega)
+    (intro h9)
+    (omega)],
+   :theorem refine_51e4e9588516_s_3_assign},
+  :refine/s.4.assign
+  {:artifact
+   "sha256:5ca1b8a4be5b9502713443eb8d86e52ab523f4fad7920d91ceab9555735e9cb9",
+   :law-id :refine/s.4.assign,
+   :params [present_ :- Int schema_valid_ :- Int hash_matches_ :- Int],
+   :prop
+   (=>
+    (>= Int present_ 0)
+    (=>
+     (<= Int present_ 1)
+     (=>
+      (>= Int schema_valid_ 0)
+      (=>
+       (<= Int schema_valid_ 1)
+       (=>
+        (>= Int hash_matches_ 0)
+        (=>
+         (<= Int hash_matches_ 1)
+         (=>
+          (And
+           (= Int 0 0)
+           (And
+            (And (= Int present_ 1) (= Int schema_valid_ 1))
+            (= Int hash_matches_ 1)))
+          (And
+           (And
+            (=> (Not (= Int present_ 1)) (= Int 0 1))
+            (=>
+             (And
+              (= Int present_ 1)
+              (Or
+               (Not (= Int schema_valid_ 1))
+               (Not (= Int hash_matches_ 1))))
+             (= Int 0 1)))
+           (=>
+            (And
+             (And (= Int present_ 1) (= Int schema_valid_ 1))
+             (= Int hash_matches_ 1))
+            (= Int 0 0)))))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0)
+    (intro h1)
+    (intro h2)
+    (intro h3)
+    (intro h4)
+    (intro h5)
+    (intro h6)
+    (constructor)
+    (constructor)
+    (intro h7)
+    (omega)
+    (intro h8)
+    (omega)
+    (intro h9)
+    (omega)],
+   :theorem refine_51e4e9588516_s_4_assign},
+  :refine/s.coverage
+  {:artifact
+   "sha256:11b9d9ae911603455f07137980e46335cd604860f8e6ca6bda91b87c18edb7d3",
+   :law-id :refine/s.coverage,
+   :params [present_ :- Int schema_valid_ :- Int hash_matches_ :- Int],
+   :prop
+   (=>
+    (>= Int present_ 0)
+    (=>
+     (<= Int present_ 1)
+     (=>
+      (>= Int schema_valid_ 0)
+      (=>
+       (<= Int schema_valid_ 1)
+       (=>
+        (>= Int hash_matches_ 0)
+        (=>
+         (<= Int hash_matches_ 1)
+         (=>
+          (= Int 0 0)
+          (Or
+           (Or
+            (Or
+             (Not (= Int present_ 1))
+             (And (= Int present_ 1) (Not (= Int schema_valid_ 1))))
+            (And
+             (And (= Int present_ 1) (= Int schema_valid_ 1))
+             (Not (= Int hash_matches_ 1))))
+           (And
+            (And (= Int present_ 1) (= Int schema_valid_ 1))
+            (= Int hash_matches_ 1)))))))))),
+   :prover :ansatz,
+   :status :proven,
+   :tactics
+   [(intro h0)
+    (intro h1)
+    (intro h2)
+    (intro h3)
+    (intro h4)
+    (intro h5)
+    (intro h6)
+    (omega)],
+   :theorem refine_51e4e9588516_s_coverage}},
+ :domain :hive-domain.bootstrap/bundle-currency,
+ :domain-version
+ "sha256:e42347d76ebc0b4ba26b06a581adf7870bf3962234f50440b4bc46b6c098cd4a",
+ :inductive {},
+ :laws
+ {:refine/s.1.assign
+  {:certificate :refine/s.1.assign,
+   :kind :refinement,
+   :status :proven},
+  :refine/s.2.assign
+  {:certificate :refine/s.2.assign,
+   :kind :refinement,
+   :status :proven},
+  :refine/s.3.assign
+  {:certificate :refine/s.3.assign,
+   :kind :refinement,
+   :status :proven},
+  :refine/s.4.assign
+  {:certificate :refine/s.4.assign,
+   :kind :refinement,
+   :status :proven},
+  :refine/s.coverage
+  {:certificate :refine/s.coverage,
+   :kind :refinement,
+   :status :proven}},
+ :lowering/version 4,
+ :machines {},
+ :model-checks {},
+ :module "bootstrap-bundle-currency",
+ :mutants {},
+ :seeds [],
+ :spec-hash
+ "sha256:4a98469ac9b1dd4c8f227981ff7fc77ae1c0f02cf4cccb173717161b5396bd96",
+ :versions {}}

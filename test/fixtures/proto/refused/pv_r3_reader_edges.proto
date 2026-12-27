@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// H5: the edges of the varint readers, read through declared.
+message PvR3ReaderEdges {
+  sint64 a = 1 [(buf.validate.field).sint64 = {gt: -9223372036854775808, lt: 9223372036854775807}];
+  sint64 b = 2 [(buf.validate.field).sint64 = {gt: 9223372036854775807, lt: -9223372036854775808}];
+  uint64 c = 3 [(buf.validate.field).uint64 = {gt: 0, lt: 18446744073709551615}];
+  uint32 d = 4 [(buf.validate.field).uint32.lte = 4294967295];
+}

@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "hive/domain/v1/options.proto";
+
+// Every rule this slice maps, each on its own field, plus the twin fields that
+// say the same thing with `domain_schema`, so the two readers are compared on
+// equal terms.
+message Validated {
+  // int32, bounds
+  int32 int32_gte = 1 [(buf.validate.field).int32.gte = 3];
+  int32 int32_lte = 2 [(buf.validate.field).int32.lte = 9];
+  int32 int32_gt = 3 [(buf.validate.field).int32.gt = 3];
+  int32 int32_lt = 4 [(buf.validate.field).int32.lt = 9];
+  int32 int32_const = 5 [(buf.validate.field).int32.const = 7];
+
+  // int64, the same five rules
+  int64 int64_gte = 6 [(buf.validate.field).int64.gte = 3];
+  int64 int64_lte = 7 [(buf.validate.field).int64.lte = 9];
+  int64 int64_gt = 8 [(buf.validate.field).int64.gt = 3];
+  int64 int64_lt = 9 [(buf.validate.field).int64.lt = 9];
+  int64 int64_const = 10 [(buf.validate.field).int64.const = 7];
+
+  // const beside a bound: the field still holds the one point
+  int32 const_and_gte = 18 [(buf.validate.field).int32 = {const: 7, gte: 3}];
+
+  // required on a field that also carries domain_properties
+  optional string described_required = 17 [
+    (buf.validate.field).required = true,
+    (hive.domain.v1.domain_properties) = "{:doc \"kept\"}"
+  ];
+
+  // string, lengths (string.pattern is refused: RE2 is not java.util.regex,
+  // see refused/pv_r1_string_pattern.proto; field 13 stays free)
+  string string_min_len = 11 [(buf.validate.field).string.min_len = 2];
+  string string_max_len = 12 [(buf.validate.field).string.max_len = 8];
+
+  // presence: the rule makes an optional field required
+  optional string required_one = 14 [(buf.validate.field).required = true];
+
+  // written false: the field stays optional
+  optional string not_required = 16 [(buf.validate.field).required = false];
+
+  // no rule at all
+  string plain = 15;
+}
+
+// The twins: the same constraints, spelled with `domain_schema`.
+message Twin {
+  int32 int32_gte = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 3}]"];
+  int32 int32_lte = 2 [(hive.domain.v1.domain_schema) = "[:int {:max 9}]"];
+  int32 int32_gt = 3 [(hive.domain.v1.domain_schema) = "[:int {:min 4}]"];
+  int32 int32_lt = 4 [(hive.domain.v1.domain_schema) = "[:int {:max 8}]"];
+  int32 int32_const = 5 [(hive.domain.v1.domain_schema) = "[:int {:min 7 :max 7}]"];
+
+  int64 int64_gte = 6 [(hive.domain.v1.domain_schema) = "[:int {:min 3}]"];
+  int64 int64_lte = 7 [(hive.domain.v1.domain_schema) = "[:int {:max 9}]"];
+  int64 int64_gt = 8 [(hive.domain.v1.domain_schema) = "[:int {:min 4}]"];
+  int64 int64_lt = 9 [(hive.domain.v1.domain_schema) = "[:int {:max 8}]"];
+  int64 int64_const = 10 [(hive.domain.v1.domain_schema) = "[:int {:min 7 :max 7}]"];
+
+  string string_min_len = 11 [(hive.domain.v1.domain_schema) = "[:string {:min 2}]"];
+  string string_max_len = 12 [(hive.domain.v1.domain_schema) = "[:string {:max 8}]"];
+  // no protovalidate twin: a pattern given by domain_schema is Malli's own
+  string string_pattern = 13 [(hive.domain.v1.domain_schema) = "[:re \"^[a-z]+$\"]"];
+
+  string required_one = 14;
+
+  string plain = 15;
+}

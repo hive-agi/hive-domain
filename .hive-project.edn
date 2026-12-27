@@ -1,0 +1,7 @@
+{:project-id  "hive-domain"
+ :parent      "hive"
+ :description "CLJC domain compiler: Malli shapes cascade into typed contracts, generated tests, proof obligations, state models, and wire plans."
+ :type        :library
+ :language    :clojure
+ :tags        ["source-available" "domain" "cljc" "malli" "typed-clojure" "ansatz" "recife"]
+ :carto       {:source-roots ["../hive-schemas/synth" "examples" "resources" "src" "test"]}}

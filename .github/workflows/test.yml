@@ -1,0 +1,268 @@
+name: test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # The official installer, so that no step depends on a call to the GitHub
+      # API.
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Setup protoc
+        run: |
+          if ! command -v protoc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y protobuf-compiler
+          fi
+          protoc --version
+
+      - name: JVM tests
+        run: clojure -M:test
+
+      # The :test runner scans test/ only, so this one needs its own -d. A run
+      # that reports 0 tests is a failure, not a pass.
+      - name: Protojure runtime tests
+        run: |
+          set -euo pipefail
+          clojure -M:test:test-protojure -d test-protojure 2>&1 | tee /tmp/protojure-tests.log
+          if ! grep -Eq '^Ran [1-9][0-9]* tests' /tmp/protojure-tests.log; then
+            echo "the runner reported 0 tests (or no summary)" >&2
+            exit 1
+          fi
+
+      # The ^:kernel tests run against the real kernel (hive-ansatz 0.1.7,
+      # ansatz 0.2.715, both pinned in :test-kernel). A kernel test that finds
+      # no kernel calls hive-domain.kernel-skip/skip!, which REPORTS A TEST
+      # FAILURE when the kernel jars are on the classpath or
+      # -Dhive.domain.kernel=required is set: the runner's exit code catches a
+      # skip, whatever the output looks like. scripts/kernel-tests.sh is the
+      # same list the release and staging gates run; see it for what is left
+      # out and why (wall time).
+      - name: Kernel tests
+        run: scripts/kernel-tests.sh
+
+      # The :test runner scans test/ only, so the test-recife namespaces run
+      # only when -d test-recife is passed; `-n` alone silently runs nothing.
+      # tla-edn writes its operator classes into classes/, which TLC loads from
+      # the classpath. A run that reports 0 tests, or that never loads one of
+      # the four namespaces, is a failure, not a pass.
+      - name: Recife model-check tests
+        run: |
+          set -euo pipefail
+          mkdir -p classes
+          clojure -J-Xmx2g -M:test:test-tla:recife-test -d test-recife \
+            -n hive-domain.emit-recife-tlc-test \
+            -n hive-domain.examples-todo-recife-test \
+            -n hive-domain.examples-outbound-recife-test \
+            -n hive-domain.law-names-tlc-test 2>&1 | tee /tmp/recife-tests.log
+          if ! grep -Eq '^Ran [1-9][0-9]* tests' /tmp/recife-tests.log; then
+            echo "the runner reported 0 tests (or no summary): the recife namespaces did not run" >&2
+            exit 1
+          fi
+          for ns in hive-domain.emit-recife-tlc-test \
+                    hive-domain.examples-todo-recife-test \
+                    hive-domain.examples-outbound-recife-test \
+                    hive-domain.law-names-tlc-test; do
+            if ! grep -q "^Testing $ns\$" /tmp/recife-tests.log; then
+              echo "namespace $ns did not run" >&2
+              exit 1
+            fi
+          done
+
+      # `prove` on examples/box-office with the kernel and TLC together. What it
+      # says must be what the README files show.
+      - name: Prove the box-office example
+        run: |
+          set -euo pipefail
+          mkdir -p classes
+          clojure -J-Xmx3g -M:test:test-tla:test-kernel:recife-test -d test-recife \
+            -n hive-domain.examples-box-office-prove-test 2>&1 | tee /tmp/box-office-tests.log
+          if ! grep -Eq '^Ran [1-9][0-9]* tests' /tmp/box-office-tests.log; then
+            echo "the runner reported 0 tests (or no summary)" >&2
+            exit 1
+          fi
+
+      - name: Core loads without Malli
+        run: clojure -M:core-only
+
+      - name: CLJS compile gate
+        run: scripts/cljs-check.sh
+
+      # The published jar is a source jar. An AOT build of the same sources shows
+      # that every namespace of src compiles without the test classpath.
+      # Nothing is uploaded.
+      - name: Release build (AOT jar, not published)
+        run: clojure -T:build jar-aot
+
+  # The slow half of the kernel suite (alias :kernel-slow, the test namespaces
+  # that take 100 s or more each; list and timings in doc/kernel-suite.md),
+  # in its own job so it runs beside the main job instead of after it. The
+  # script first checks that :kernel-fast and :kernel-slow partition every test
+  # namespace, so a namespace cannot leave both halves unnoticed. Measured
+  # cold on a workstation (2026-12-19, -Xmx3g): about 21 minutes.
+  kernel-slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Setup protoc
+        run: |
+          if ! command -v protoc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y protobuf-compiler
+          fi
+          protoc --version
+
+      - name: Kernel tests, slow half
+        run: scripts/kernel-suite.sh check slow
+
+  # The emitter modules under modules/, each a jar of its own, against the core
+  # of this commit. The versions of node, deno and bun are pinned because the gate
+  # prints them and the type checker is part of the verdict.
+  # scripts/emitter-tests.sh fails when a live test was skipped.
+  emit-js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+
+      - name: Setup deno
+        run: |
+          scripts/install-deno.sh "$HOME/.deno/bin"
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+
+      - name: Setup bun
+        run: |
+          scripts/install-bun.sh "$HOME/.bun/bin"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: JavaScript emitter tests
+        run: scripts/emitter-tests.sh js
+
+  # The Elm emitter, the same way. elm downloads elm/core and elm/json from
+  # package.elm-lang.org at its first run.
+  emit-elm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+
+      - name: Setup elm
+        run: |
+          scripts/install-elm.sh "$HOME/.elm-bin"
+          echo "$HOME/.elm-bin" >> "$GITHUB_PATH"
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Elm emitter tests
+        run: scripts/emitter-tests.sh elm
+
+  # The Python emitter module under modules/, a jar of its own, against the core
+  # of this commit. The Python version is pinned to the oldest one the generated
+  # text is declared to run on, and that the edge test and the nesting limit were
+  # measured with. scripts/emitter-tests.sh fails when a live test was skipped.
+  emit-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.16'
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Python emitter tests
+        run: scripts/emitter-tests.sh python

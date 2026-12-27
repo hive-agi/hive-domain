@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// gte above lte is the exclusive range too: the value lies OUTSIDE [5, 10].
+message RefusedExclusiveRangeInclusive {
+  int64 value = 1 [(buf.validate.field).int64 = {gte: 10, lte: 5}];
+}

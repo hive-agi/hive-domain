@@ -1,0 +1,20 @@
+/target/
+/classes/
+/.cpcache/
+/.lsp/
+/.clj-kondo/.cache/
+/.clj-kondo/imports/
+/.cljs_node_repl/
+/.nrepl-port
+*.jar
+*.class
+.DS_Store
+local.deps.edn
+.recife-exception.ser
+
+# quint writes its Apalache server output beside the model it ran.
+**/_apalache-out/
+
+# What `prove` writes for the example examples/box-office.
+/examples/box-office/src/*.evidence.edn
+/examples/box-office/src/certificates/

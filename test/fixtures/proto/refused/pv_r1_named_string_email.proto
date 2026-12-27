@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D13: refused by its own name, string.email.
+message PvR1NamedEmail {
+  string v = 1 [(buf.validate.field).string.email = true];
+}

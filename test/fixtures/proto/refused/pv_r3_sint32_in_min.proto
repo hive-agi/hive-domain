@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// H1: sint32 in with the int32 minimum.
+message PvR3Sint32InMin {
+  sint32 h = 1 [(buf.validate.field).sint32 = {in: [-2147483648]}];
+}

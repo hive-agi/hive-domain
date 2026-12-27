@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// gt above lt is protovalidate's exclusive range: the value lies OUTSIDE
+// [5, 10]. The int kind holds one interval only.
+message RefusedExclusiveRange {
+  int32 value = 1 [(buf.validate.field).int32 = {gt: 10, lt: 5}];
+}

@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D3: a message-level CEL rule constrains the whole message; it is refused.
+message PvR1MessageCel {
+  option (buf.validate.message).cel = {
+    id: "x"
+    message: "m"
+    expression: "this.a > 0"
+  };
+  int32 a = 1;
+}

@@ -1,0 +1,178 @@
+name: release
+
+# Patch-bump and publish only when the push actually changes the library.
+# README / CI / test-only commits do not mint a version, because a published
+# pom is immutable on Clojars.
+#
+# PINNED mode: the tracked ./VERSION file drives deliberate bump-driven
+# versions. A minor/major bump is a deliberate act: raise VERSION, and the
+# first run releases it as written; every later run adds a patch on top.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'resources/**'
+      - 'deps.edn'
+      # version.edn decides what the jar carries (:src-dirs, :publish),
+      # and VERSION is the release floor: both must be able to release.
+      - 'version.edn'
+      - 'VERSION'
+      # The suite gates the deploy, so a test-only change MUST be able to
+      # trigger a run: excluded here, a test fix can never be validated and a
+      # test-only regression stays invisible until an unrelated src push trips
+      # over it.
+      - 'test/**'
+      - 'tests.edn'
+      # Include the workflow itself so a change to the release pipeline is
+      # exercised by the very push that makes it, instead of lying dormant
+      # until the next unrelated src commit.
+      - '.github/workflows/**'
+      # The release rule the workflow calls is part of the pipeline too.
+      - 'scripts/release-version*.sh'
+      # So is the kernel-test list the release gate runs.
+      - 'scripts/kernel-tests.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The slow half of the kernel suite (alias :kernel-slow, the test namespaces
+  # that take 100 s or more each; list and timings in doc/kernel-suite.md),
+  # in its own job so it runs beside the main job instead of after it. The
+  # script first checks that :kernel-fast and :kernel-slow partition every test
+  # namespace, so a namespace cannot leave both halves unnoticed. Measured
+  # cold on a workstation (2026-12-19, -Xmx3g): about 21 minutes.
+  kernel-slow:
+    if: ${{ github.server_url == 'https://github.com' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Setup protoc
+        run: |
+          if ! command -v protoc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y protobuf-compiler
+          fi
+          protoc --version
+
+      - name: Kernel tests, slow half
+        run: scripts/kernel-suite.sh check slow
+
+  release:
+    needs: kernel-slow
+    if: ${{ github.server_url == 'https://github.com' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Setup protoc
+        run: |
+          if ! command -v protoc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y protobuf-compiler
+          fi
+          protoc --version
+
+      # LICENSE, version.edn :license and the SPDX headers must agree: a
+      # published pom cannot be taken back.
+      - name: Verify licence
+        run: |
+          set -euo pipefail
+          out=$(clojure -T:build verify-license :strict true 2>&1) || { printf '%s\n' "$out"; exit 1; }
+          printf '%s\n' "$out"
+          if printf '%s\n' "$out" | grep -q 'WARNING: license inconsistency'; then
+            echo "::error::LICENSE, version.edn and the SPDX headers disagree"
+            exit 1
+          fi
+
+      - name: Test
+        run: |
+          clojure -M:test
+          scripts/cljs-check.sh
+
+      # The ^:kernel tests against the real kernel (alias :test-kernel). The
+      # same list test.yml and staging-gate.yml run; a kernel test that skips
+      # here is a test failure (see scripts/kernel-tests.sh), so no release is
+      # cut with the kernel half of the suite unmeasured.
+      - name: Kernel tests
+        run: scripts/kernel-tests.sh
+
+      # The release number comes from the tags, not from a commit back to main.
+      # VERSION in the tree is a FLOOR (raise it in a staging PR to open a new
+      # minor line). Rule, in scripts/release-version.sh (tested by
+      # scripts/release-version-test.sh):
+      #   VERSION above every tag and no v<VERSION> tag yet: release VERSION as written.
+      #   Otherwise: release patch+1 of max(VERSION, newest v* tag).
+      - name: Check the release rule
+        run: |
+          scripts/release-version-test.sh
+          scripts/cljs-warnings-test.sh
+
+      - name: Resolve release version from VERSION and tags
+        run: |
+          set -euo pipefail
+          VER=$(scripts/release-version.sh "$(cat VERSION)" $(git tag -l 'v[0-9]*'))
+          printf '%s\n' "$VER" > VERSION
+
+      # Deploy BEFORE the tag. Tagging first means a failed deploy still leaves
+      # a pushed tag, so the next run hits "tag already exists" and can never
+      # publish that version again — hive-carto orphaned v0.1.4..v0.1.11 that
+      # way. Publishing first makes a tag mean "this version is in the registry".
+      - name: Deploy
+        env:
+          # hive-build reads CLOJARS_PASSWORD; the org secret is
+          # CLOJARS_DEPLOY_TOKEN.
+          CLOJARS_USERNAME: ${{ secrets.CLOJARS_USERNAME }}
+          CLOJARS_PASSWORD: ${{ secrets.CLOJARS_DEPLOY_TOKEN }}
+        run: clojure -T:build deploy
+
+      - name: Tag
+        run: |
+          set -euo pipefail
+          VER=$(tr -d '[:space:]' < VERSION)
+          git config user.name  "hive-ci"
+          git config user.email "ci@hive-agi.local"
+          # Tag only, no commit: a version-bump commit on main is one staging
+          # lacks, and it made every next staging->main PR conflict in VERSION.
+          # Annotated, so the next run's tag scan and `git describe` see it.
+          git tag -a "v$VER" -m "release $VER"
+          git push origin "refs/tags/v$VER"

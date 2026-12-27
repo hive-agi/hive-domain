@@ -1,0 +1,41 @@
+{:stamp-below?
+ {:vars {:reached :bootstrap/rank :required :bootstrap/rank :below? :bootstrap/boolean}
+  :types {:bootstrap/rank {:schema [:int {:min -1 :max 3}]}
+          :bootstrap/boolean {:schema :boolean}}
+  :values {:reached [-1 0 1 2 3] :required [-1 0 1 2 3] :below? [false true]}
+  :triple
+  {:pre true
+   :post [:and
+          [:implies [:>= [:var :reached] [:var :required]] [:not [:var :refine/ret]]]
+          [:implies [:not [:>= [:var :reached] [:var :required]]] [:var :refine/ret]]]
+   :frame #{:below?}
+   :result [:var :below?]
+   :stmt [:case
+          [[:< [:var :reached] [:var :required]] [:assign {:below? true}]]
+          [[:>= [:var :reached] [:var :required]] [:assign {:below? false}]]]}}
+ :bundle-currency
+ {:vars {:present? :bootstrap/boolean :schema-valid? :bootstrap/boolean
+         :hash-matches? :bootstrap/boolean :currency :bootstrap/currency}
+  :types {:bootstrap/boolean {:schema :boolean}
+          :bootstrap/currency {:schema [:enum :missing :stale :current]}}
+  :values {:present? [false true] :schema-valid? [false true]
+           :hash-matches? [false true] :currency [:missing :stale :current]}
+  :triple
+  {:pre true
+   :post [:and
+          [:implies [:not [:var :present?]] [:= [:var :refine/ret] :missing]]
+          [:implies [:and [:var :present?]
+                     [:or [:not [:var :schema-valid?]] [:not [:var :hash-matches?]]]]
+           [:= [:var :refine/ret] :stale]]
+          [:implies [:and [:var :present?] [:var :schema-valid?] [:var :hash-matches?]]
+           [:= [:var :refine/ret] :current]]]
+   :frame #{:currency}
+   :result [:var :currency]
+   :stmt [:case
+          [[:not [:var :present?]] [:assign {:currency :missing}]]
+          [[:and [:var :present?] [:not [:var :schema-valid?]]]
+           [:assign {:currency :stale}]]
+          [[:and [:var :present?] [:var :schema-valid?] [:not [:var :hash-matches?]]]
+           [:assign {:currency :stale}]]
+          [[:and [:var :present?] [:var :schema-valid?] [:var :hash-matches?]]
+           [:assign {:currency :current}]]]}}}

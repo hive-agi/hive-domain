@@ -1,0 +1,1 @@
+quint verify deadlock.qnt --backend tlc --main deadlock --invariant bounded

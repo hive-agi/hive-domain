@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+// ADT fixture. Every shape the :adt emitter must classify appears here:
+//
+//   * an enum of allocation outcomes -- a wire-only zero
+//     sentinel, then the business outcomes, with a numeric alias, reserved
+//     numbers and a reserved name. The sentinel is NOT a domain value; the
+//     alias is, and canonicalizes to the first declared spelling.
+//   * a real oneof with four message arms (Invariante.corpo). A real oneof is a closed sum; the message that holds
+//     it stays a product.
+//   * a second, independent real oneof on the same message, with scalar arms.
+//   * a oneof declared on a NESTED message, so the derived name has to carry
+//     the outer type's name too.
+//   * messages with no oneof at all, which must produce no ADT.
+//   * a proto3 `optional`, whose synthetic oneof must never be read as a sum.
+
+enum AllocationOutcomeKind {
+  option allow_alias = true;
+
+  ALLOCATION_OUTCOME_KIND_UNSPECIFIED = 0;
+  ALLOCATION_OUTCOME_KIND_APPLIED = 1;
+  ALLOCATION_OUTCOME_KIND_PREPARED = 1;   // numeric alias of APPLIED
+  ALLOCATION_OUTCOME_KIND_NOT_FOUND = 2;
+  ALLOCATION_OUTCOME_KIND_DUPLICATE = 3;
+  ALLOCATION_OUTCOME_KIND_NON_POSITIVE = 4;
+  ALLOCATION_OUTCOME_KIND_EXCEEDS_COMPROVANTE = 5;
+  ALLOCATION_OUTCOME_KIND_EXCEEDS_PARCELA = 6;
+  ALLOCATION_OUTCOME_KIND_BATCH_APPLIED = 7;
+  ALLOCATION_OUTCOME_KIND_REPEATED_IN_BATCH = 8;
+  ALLOCATION_OUTCOME_KIND_EMPTY_BATCH = 9;
+
+  reserved 10 to 12;
+  reserved "ALLOCATION_OUTCOME_KIND_LEGACY";
+}
+
+// A product that references the enum and carries a proto3 optional. No oneof,
+// so no ADT: this message is what "messages stay products" is tested on.
+message Allocation {
+  AllocationOutcomeKind outcome = 1;
+  optional int64 amount_cents = 2;
+  map<string, string> labels = 3;
+}
+
+// The four bodies of Invariante.corpo. Each is a product
+// with no oneof of its own.
+message Conservada {
+  string quantidade = 1;
+  repeated string transformacoes = 2;
+}
+
+message Simetria {
+  string grupo = 1;
+  repeated string elementos = 2;
+}
+
+message Vedacao {
+  string proibido = 1;
+}
+
+message Obrigacao {
+  string artefato = 1;
+  bool dias_uteis = 2;
+}
+
+// A product with two INDEPENDENT real oneofs, plus scalars and a repeated
+// field. The two groups are separate sums, never one flattened set.
+message Invariante {
+  string id = 1;
+  string enunciado = 2;
+  int32 risco = 3;
+  repeated string contextos = 4;
+
+  oneof corpo {
+    Conservada conservada = 5;
+    Simetria simetria = 6;
+    Vedacao vedacao = 7;
+    Obrigacao obrigacao = 8;
+  }
+
+  oneof origem {
+    string norma = 9;
+    int64 citacao = 10;
+  }
+}
+
+// A oneof on a nested message type: the derived sum name carries the outer
+// type's name as well as its own, and its arms are scalars.
+message Documento {
+  string titulo = 1;
+
+  message Anexo {
+    oneof formato {
+      string texto = 1;
+      bytes binario = 2;
+    }
+  }
+
+  Anexo anexo = 2;
+}

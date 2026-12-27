@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// H1: a sint32 value whose zigzag is past 2^31 is refused by name.
+message PvR3Sint32GtHigh {
+  sint32 h = 1 [(buf.validate.field).sint32.gt = 1073741824];
+}

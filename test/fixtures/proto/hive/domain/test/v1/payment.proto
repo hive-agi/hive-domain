@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+enum AllocationOutcomeKind {
+  ALLOCATION_OUTCOME_KIND_UNSPECIFIED = 0;
+  ALLOCATION_OUTCOME_KIND_APPLIED = 1;
+  ALLOCATION_OUTCOME_KIND_EXCEEDS_LIMIT = 2;
+}
+
+message AllocationItem {
+  string parcela_id = 1;
+  double amount = 2;
+  optional string note = 3;
+  map<string, string> labels = 4;
+}
+
+message PlanAllocationInput {
+  int64 comprovante_value_cents = 1;
+  int64 comprovante_allocated_cents = 2;
+  int64 parcela_value_cents = 3;
+  int64 parcela_allocated_cents = 4;
+  int64 requested_cents = 5;
+  repeated AllocationItem applications = 6;
+}
+
+message PlanAllocationOutput {
+  AllocationOutcomeKind outcome = 1;
+  optional int64 amount_cents = 2;
+  optional int64 parcela_residual_cents = 3;
+}
+
+service PaymentApplications {
+  rpc PlanAllocation(PlanAllocationInput) returns (PlanAllocationOutput);
+}

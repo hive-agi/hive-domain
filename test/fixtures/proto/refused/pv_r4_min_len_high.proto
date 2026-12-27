@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/wrappers.proto";
+
+// Round 4: string.min_len at 2^63, one past the largest long, refused by name.
+message PvR4MinLenHigh {
+  string s = 1 [(buf.validate.field).string.min_len = 9223372036854775808];
+}

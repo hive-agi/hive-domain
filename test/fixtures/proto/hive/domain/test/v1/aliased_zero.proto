@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+// Aliased-zero fixture. The zero number carries BOTH an `_UNSPECIFIED`
+// spelling and a BUSINESS spelling as a NUMERIC ALIAS. `allow_alias` is what
+// makes that legal, and the declaration order decides which of the two is the
+// canonical spelling -- so the ADT emitter must give the same variant set for
+// both orders. Getting this wrong drops the business value from the sum while
+// the product `:enum` keeps it, and does so SILENTLY: the emitted namespace
+// still loads, just with one arm fewer.
+//
+// Order A -- the SENTINEL is declared first, so `:ok` is recorded in `:aliases`
+// as an alias OF the sentinel. This is the order that used to lose `:ok`.
+enum Salert {
+  option allow_alias = true;
+
+  SALERT_UNSPECIFIED = 0;
+  SALERT_OK = 0;
+  SALERT_FAIL = 1;
+}
+
+// Order B -- the BUSINESS value is declared first, so the sentinel is the alias
+// instead. This order was already correct; it is pinned beside order A so the
+// fix cannot regress into order-dependence.
+enum SalertB {
+  option allow_alias = true;
+
+  SALERT_B_OK = 0;
+  SALERT_B_UNSPECIFIED = 0;
+  SALERT_B_FAIL = 1;
+}
+
+// Both orders side by side on one product.
+message SalertHolder {
+  Salert sentinel_first = 1;
+  SalertB business_first = 2;
+}

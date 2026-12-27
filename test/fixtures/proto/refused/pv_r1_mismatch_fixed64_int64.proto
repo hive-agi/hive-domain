@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D5: an int64 rule on a fixed64 field is a rule type mismatch, refused.
+message PvR1MismatchFixed64Int64 {
+  fixed64 v = 1 [(buf.validate.field).int64.gte = -5];
+}

@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D3: a message-level cel_expression is refused.
+message PvR1MessageCelExpression {
+  option (buf.validate.message).cel_expression = "this.a > 0";
+  int32 a = 1;
+}

@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package hive.domain.v1;
+
+// The refinement vocabulary is opt-in: only a spec that declares an RPC's
+// operation contract and refinement tree imports this file. options.proto
+// stays free of refinement.proto, so a spec that imports only the behaviour
+// options does not pull the refinement messages into its descriptor set.
+// Same package options as options.proto, for Go and Java generation.
+option go_package = "github.com/hive-agi/hive-domain/proto/hive/domain/v1;domainv1";
+option java_package = "com.hive_agi.domain.v1";
+option java_multiple_files = true;
+
+import "google/protobuf/descriptor.proto";
+import "hive/domain/v1/refinement.proto";
+
+extend google.protobuf.MethodOptions {
+  // The RPC's operation contract (pre/post/result/effect in the SAME Expr
+  // language as machine laws). Requires refinement_tree; an orphan is refused.
+  RefinementContract refinement_contract = 50206;
+
+  // A relative protobuf-JSON RefinementTree file, beside the declaring proto.
+  // The path must not escape its directory; missing files and malformed trees
+  // are refusals, not a silently absent implementation.
+  string refinement_tree = 50207;
+}

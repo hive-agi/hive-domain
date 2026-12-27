@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+
+// D3: a oneof-level rule (buf.validate.oneof) is refused, naming the oneof.
+message PvR1OneofRequired {
+  oneof choice {
+    option (buf.validate.oneof).required = true;
+    int32 a = 1;
+    string b = 2;
+  }
+}

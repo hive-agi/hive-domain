@@ -1,0 +1,23 @@
+// The update of Bump reads [:var :clock], which a transition does not bind:
+// generation is refused, naming Counter/Bump.
+syntax = "proto3";
+
+package counter;
+
+import "hive/domain/v1/options.proto";
+
+message State {
+  int64 n = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 0 :max 3}]"];
+}
+
+message NoInput {}
+
+service Counter {
+  option (hive.domain.v1.machine_state) = "counter.State";
+  option (hive.domain.v1.machine_initial) = "{:n 0}";
+
+  rpc Bump(NoInput) returns (State) {
+    option (hive.domain.v1.guard) = "[:< [:get [:var :state] :n] 3]";
+    option (hive.domain.v1.updates) = "{:n [:get [:var :clock] :now]}";
+  }
+}

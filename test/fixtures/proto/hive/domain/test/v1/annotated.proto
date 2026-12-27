@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "hive/domain/v1/options.proto";
+
+message Contract {
+  string id = 1 [(hive.domain.v1.domain_schema) = ":uuid"];
+
+  int64 amount_cents = 2 [
+    (hive.domain.v1.domain_schema)     = ":domain/cents",
+    (hive.domain.v1.domain_properties) = "{:doc \"centavos\"}"
+  ];
+
+  optional string note = 3 [
+    (hive.domain.v1.domain_properties) = "{:doc \"free text\"}"
+  ];
+
+  repeated string tags = 4 [(hive.domain.v1.domain_schema) = "[:string {:max 16}]"];
+
+  string plain = 5;
+}
