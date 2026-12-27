@@ -1,0 +1,89 @@
+// The life of an order, as a service with rules. protoc reads the messages and
+// the calls. hive-domain also reads the options: they say when a call is allowed
+// and what must always hold.
+syntax = "proto3";
+
+package order.v1;
+
+import "buf/validate/validate.proto";
+import "hive/domain/v1/options.proto";
+
+option go_package = "example.com/order/v1;orderv1";
+
+enum Status {
+  STATUS_OPEN = 0;
+  STATUS_SHIPPED = 1;
+  STATUS_CANCELLED = 2;
+}
+
+message Order {
+  Status status = 1;
+  int64 total = 2 [(buf.validate.field).int64 = {gte: 1, lte: 20}];
+  int64 paid = 3 [(buf.validate.field).int64 = {gte: 0, lte: 20}];
+}
+
+message Payment {
+  int64 amount = 1 [(buf.validate.field).int64 = {gte: 1, lte: 20}];
+}
+
+enum Role {
+  ROLE_CUSTOMER = 0;
+  ROLE_SHOP = 1;
+}
+
+message Caller {
+  Role role = 1;
+}
+
+service Orders {
+  option (hive.domain.v1.machine_state) = "order.v1.Order";
+  option (hive.domain.v1.machine_initial) = "{:status :open :total 20 :paid 0}";
+  option (hive.domain.v1.machine_terminal) =
+    "[:in [:get [:var :state] :status] #{:shipped :cancelled}]";
+
+  // Safety: a cancelled order holds no money.
+  option (hive.domain.v1.law) =
+    "{:id :order/cancelled-is-unpaid :kind :invariant :params {:state :order.v1/order}"
+    " :assert [:implies [:= [:get [:var :state] :status] :cancelled]"
+    "                   [:= [:get [:var :state] :paid] 0]]}";
+  option (hive.domain.v1.machine_invariants) = ":order/cancelled-is-unpaid";
+
+  // Safety: no order goes out before it is paid in full.
+  option (hive.domain.v1.law) =
+    "{:id :order/shipped-is-paid :kind :invariant :params {:state :order.v1/order}"
+    " :assert [:implies [:= [:get [:var :state] :status] :shipped]"
+    "                   [:= [:get [:var :state] :paid] [:get [:var :state] :total]]]}";
+  option (hive.domain.v1.machine_invariants) = ":order/shipped-is-paid";
+
+  // Liveness: an order that is paid in full goes out in the end.
+  option (hive.domain.v1.law) =
+    "{:id :order/paid-is-shipped :kind :leads-to :params {:state :order.v1/order}"
+    " :when [:= [:get [:var :state] :paid] [:get [:var :state] :total]]"
+    " :assert [:= [:get [:var :state] :status] :shipped]}";
+  option (hive.domain.v1.machine_liveness) = ":order/paid-is-shipped";
+
+  rpc Pay(Payment) returns (Order) {
+    option (hive.domain.v1.guard) =
+      "[:and [:= [:get [:var :state] :status] :open]"
+      "      [:<= [:+ [:get [:var :state] :paid] [:get [:var :input] :amount]]"
+      "           [:get [:var :state] :total]]]";
+    option (hive.domain.v1.updates) =
+      "{:paid [:+ [:get [:var :state] :paid] [:get [:var :input] :amount]]}";
+  }
+
+  rpc Ship(Caller) returns (Order) {
+    option (hive.domain.v1.guard) =
+      "[:and [:= [:get [:var :input] :role] :shop]"
+      "      [:= [:get [:var :state] :status] :open]"
+      "      [:= [:get [:var :state] :paid] [:get [:var :state] :total]]]";
+    option (hive.domain.v1.updates) = "{:status :shipped}";
+    option (hive.domain.v1.fairness) = "weak";
+  }
+
+  rpc Cancel(Caller) returns (Order) {
+    option (hive.domain.v1.guard) =
+      "[:and [:= [:get [:var :state] :status] :open]"
+      "      [:= [:get [:var :state] :paid] 0]]";
+    option (hive.domain.v1.updates) = "{:status :cancelled}";
+  }
+}

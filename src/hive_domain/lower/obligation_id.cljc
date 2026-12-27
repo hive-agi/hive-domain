@@ -5,7 +5,8 @@
    id, so two obligations under one id would leave one of them unproven and
    unseen. `machine-id` is injective, and `distinct-index` refuses a duplicate
    whatever the ids are made of."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [malli.core :as m]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -16,6 +17,17 @@
   "True for an id in the space `machine-id` writes to."
   [id]
   (and (keyword? id) (str/starts-with? (or (namespace id) "") prefix)))
+
+(defn law-errors
+  "One error per law of `domain` whose id lies in the space of generated ids:
+   what is proven of an obligation would be read as proven of the law."
+  [{:keys [laws]}]
+  (vec (for [id (sort (keys laws)) :when (generated? id)]
+         {:kind :law :subject [:law id] :reason :reserved-law-id})))
+
+(m/=> law-errors [:=> [:cat :map] [:vector [:map [:kind [:= :law]]
+                                            [:subject [:tuple [:= :law] :keyword]]
+                                            [:reason [:= :reserved-law-id]]]]])
 
 (defn- escaped
   "`text` in letters and digits alone: every other character, and `x` itself,

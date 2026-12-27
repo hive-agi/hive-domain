@@ -5,6 +5,7 @@ from the root of the repository.
 
 | Example | What it shows | Run it |
 |---|---|---|
+| [order](order/proto/order/v1/order.proto) | One `.proto` file with rules, and the [code](order/generated) made from it in Go, TypeScript, Elm, Python and Clojure. [order.clj](hive_domain/examples/order.clj) writes the code. | See [the main README](../README.md#run-it). |
 | [first_domain.cljc](hive_domain/examples/first_domain.cljc) | Two shapes, one operation, one law. A function that breaks the law, and the request that shows it. | `clojure -M:dev -m hive-domain.examples.first-domain` |
 | [state_machine.cljc](hive_domain/examples/state_machine.cljc) | A machine with declared ends. What `check` says when an end is forgotten. | `clojure -M:dev -m hive-domain.examples.state-machine` |
 | [box-office](box-office/README.md) | `prove`, the evidence bundle, and how to read it. | See its README. It needs the prover. |
@@ -26,5 +27,8 @@ Every example has a test. The small ones are tested in
 [examples_first_steps_test.clj](../test/hive_domain/examples_first_steps_test.clj)
 and
 [examples_box_office_prove_test.clj](../test-recife/hive_domain/examples_box_office_prove_test.clj),
+`order` in
+[examples_order_test.clj](../test/hive_domain/examples_order_test.clj) and
+[examples_order_prove_test.clj](../test-recife/hive_domain/examples_order_prove_test.clj),
 and `bazaar` in [core_test.cljc](../test/hive_domain/core_test.cljc). The other
 large ones have files of their own, `examples_<name>_test.clj`.

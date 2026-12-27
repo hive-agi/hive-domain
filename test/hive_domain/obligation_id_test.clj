@@ -145,7 +145,9 @@
         spec (assoc-in (colliding "t") [:laws taken]
                        {:kind :invariant :params {:state :t/state}
                         :assert [:<= n 3] :targets #{:ansatz}})
-        artifact (domain/compile-domain spec)]
+        ;; `check` refuses the id; the proof run refuses it by itself too
+        artifact (domain/compile-unchecked (domain/normalize spec))]
+    (is (= [:reserved-law-id] (map :reason (:errors (domain/check spec)))))
     (is (= ::oid/duplicate
            (try (proof/prove! artifact (@#'joint/oracle artifact)) nil
                 (catch clojure.lang.ExceptionInfo e (:error (ex-data e))))))))

@@ -92,18 +92,30 @@ jobs:
             fi
           done
 
-      # `prove` on examples/box-office with the kernel and TLC together. What it
-      # says must be what the README files show.
-      - name: Prove the box-office example
+      # `prove` on examples/box-office and examples/order with the kernel and TLC
+      # together. What it says must be what README.md, doc/tutorial.md and the README
+      # files of the examples show. One JVM each: the kernel keeps the theorems of a
+      # JVM by name.
+      - name: Prove the examples
         run: |
           set -euo pipefail
           mkdir -p classes
-          clojure -J-Xmx3g -M:test:test-tla:test-kernel:recife-test -d test-recife \
-            -n hive-domain.examples-box-office-prove-test 2>&1 | tee /tmp/box-office-tests.log
-          if ! grep -Eq '^Ran [1-9][0-9]* tests' /tmp/box-office-tests.log; then
-            echo "the runner reported 0 tests (or no summary)" >&2
-            exit 1
-          fi
+          for example in box-office order; do
+            log="/tmp/$example-tests.log"
+            clojure -J-Xmx3g -M:test:test-tla:test-kernel:recife-test -d test-recife \
+              -n "hive-domain.examples-$example-prove-test" 2>&1 | tee "$log"
+            if ! grep -Eq '^Ran [1-9][0-9]* tests' "$log"; then
+              echo "$example: the runner reported 0 tests (or no summary)" >&2
+              exit 1
+            fi
+          done
+
+      # The code of examples/order that is in Git, in every language, must be what the
+      # emitters write now. `JVM tests` sees only Go and Clojure.
+      - name: Generated code of the order example
+        run: |
+          clojure -M:test:emit-js:emit-elm:emit-python \
+            -n hive-domain.examples-order-test
 
       - name: Core loads without Malli
         run: clojure -M:core-only

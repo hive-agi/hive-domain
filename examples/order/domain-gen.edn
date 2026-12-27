@@ -1,0 +1,9 @@
+;; Tells hive-domain which .proto files to read and where the spec goes:
+;; `:namespace` order in `:output-dir` src is the file src/order.cljc.
+{:project-dir "."
+ :proto-paths ["proto" "../../proto"]
+ :files ["order/v1/order.proto"]
+ :namespace order
+ :output-dir "src"
+ :domain-id :order/v1
+ :domain-version "1.0.0"}

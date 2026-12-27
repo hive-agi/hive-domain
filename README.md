@@ -4,414 +4,221 @@
 
 [![Clojars Project](https://img.shields.io/clojars/v/io.github.hive-agi/hive-domain.svg)](https://clojars.org/io.github.hive-agi/hive-domain)
 
-hive-domain is a Clojure library: you write the data shapes, the operations and
-the rules of your program as plain data, and it checks the rules, looks for proofs
-of them, and generates schemas and types from that data.
+A `.proto` file says which messages a service takes. It does not say when a call
+is allowed, or what must always stay true. With hive-domain you write these rules
+in the same file. hive-domain checks them, looks for proofs of them, and generates
+the code that keeps them: **Go, TypeScript, JavaScript, Elm, Python and Clojure**.
 
-Think of a domain as a closed space in which its rules always hold. When you check
-it, what breaks a rule is shown to you as a counterexample. This happens while you
-develop. By itself, the library does not watch your running program.
-
-Here is a small domain. A hall sells seats. The law says that no seat gets lost:
-
-<!-- source: examples/hive_domain/examples/first_domain.cljc -->
-```clojure
-(def spec
-  "The domain, as plain data."
-  {:domain/id :tickets/v1
-   :types
-   {:tickets/request [:map {:closed true}
-                      [:free [:int {:min 0 :max 5}]]
-                      [:wanted [:int {:min 1 :max 5}]]]
-    :tickets/answer  [:map {:closed true}
-                      [:free [:int {:min 0 :max 5}]]
-                      [:sold [:int {:min 0 :max 5}]]]}
-   :operations
-   {:tickets/sell {:input  :tickets/request
-                   :output :tickets/answer
-                   :law    :tickets/seats-add-up}}
-   :laws
-   {:tickets/seats-add-up
-    {:assert [:= [:+ [:get [:var :output] :free]
-                     [:get [:var :output] :sold]]
-                 [:get [:var :input] :free]]}}})
-```
-
-This function sells seats that do not exist:
-
-<!-- source: examples/hive_domain/examples/first_domain.cljc -->
-```clojure
-(defn careless-sell
-  "Sell what is asked for, and do not look at what is free."
-  [{:keys [free wanted]}]
-  {:free (max 0 (- free wanted)) :sold wanted})
-```
-
-Its answers have the right shape, so a schema alone does not find the mistake.
-The law does. The example tries every request and prints the first one that breaks
-the law:
-
-<!-- output: hive-domain.examples.first-domain -->
 ```text
-sell: 30 requests, 0 break the law
-careless-sell: 30 requests, 15 break the law
-  request: {:free 0, :wanted 1}
-  answer:  {:free 0, :sold 1}
-  right shape? true
+                 +-- protoc and its plugins -----------> messages, gRPC
+  order.proto ---+
+                 +-- hive-domain ---+-- check, prove --> mistakes, proofs
+                                    +-- generate ------> the rules as code
 ```
 
-The whole file is
-[first_domain.cljc](examples/hive_domain/examples/first_domain.cljc). The outputs
-on this page come from runs. A test compares them with the examples.
+hive-domain runs on the JVM. The generated code does not need it, and it does not
+need any other library.
 
-## Install
+## One file in
 
-hive-domain is on Clojars. In `deps.edn`:
+Only the shop may ship an order, only while it is open, and only when it is paid in full.
+`guard` says when a call is allowed, and `updates` says what it changes:
 
-```clojure
-io.github.hive-agi/hive-domain {:mvn/version "0.5.2"}
-```
-
-You need Java (tested with 21 and 27) and the
-[Clojure CLI](https://clojure.org/guides/install_clojure).
-
-To run the example from above, clone this repository, and in its root:
-
-```bash
-clojure -M:dev -m hive-domain.examples.first-domain
-```
-
-## Your first domain in five minutes
-
-Make an empty directory `shop` with two files. The first is `deps.edn`:
-
-```clojure
-{:paths ["src"]
- :deps {io.github.hive-agi/hive-domain {:mvn/version "0.5.2"}}}
-```
-
-The second file is `src/coupon.clj`:
-
-<!-- program: coupon -->
-```clojure
-(ns coupon
-  (:require [hive-domain.core :as domain]
-            [hive-domain.values :as values]))
-
-(def spec
-  {:domain/id :shop/v1
-   :types
-   {:shop/basket [:map {:closed true}
-                  [:price [:int {:min 0 :max 20}]]
-                  [:coupon [:int {:min 0 :max 10}]]]
-    :shop/bill   [:map {:closed true}
-                  [:to-pay :int]]}
-   :operations
-   {:shop/use-coupon {:input :shop/basket
-                      :output :shop/bill
-                      :law :shop/fair-bill}}
-   :laws
-   {:shop/fair-bill
-    {:assert [:and
-              [:>= [:get [:var :output] :to-pay] 0]
-              [:<= [:get [:var :output] :to-pay] [:get [:var :input] :price]]]}}})
-
-(defn use-coupon [{:keys [price coupon]}]
-  {:to-pay (- price coupon)})
-
-(defn -main [& _]
-  (let [law-holds? (domain/relation-predicate spec :shop/fair-bill)
-        baskets    (values/values (get-in spec [:types :shop/basket]))
-        broken     (remove #(law-holds? % (use-coupon %)) baskets)]
-    (println (count baskets) "baskets," (count broken) "break the law")
-    (when-let [basket (first broken)]
-      (println "first:" basket "->" (use-coupon basket)))))
-```
-
-Run it in the directory `shop`:
-
-```bash
-clojure -M -m coupon
-```
-
-<!-- output of: coupon -->
-```text
-231 baskets, 55 break the law
-first: {:price 0, :coupon 1} -> {:to-pay -1}
-```
-
-The coupon is worth more than the basket, and the shop pays the customer. Write
-`(max 0 (- price coupon))` instead, and it prints `231 baskets, 0 break the law`.
-
-What you just used:
-
-- **`:types`** are [Malli](https://github.com/metosin/malli) schemas. Every type has
-  a name.
-- **`:operations`** name the input, the output and the law. The function itself is
-  yours.
-- **`:laws`** are data too. `[:get [:var :input] :price]` reads the field `:price`
-  of the input.
-- `values/values` lists every value of a schema, if there are at most 10000.
-- `domain/relation-predicate` turns a law into a function of an input and an output.
-
-## From a test to a proof
-
-The coupon program tried 231 baskets. The `prove` task looks for a proof instead.
-It does not read your functions, so it finds nothing for the law `fair-bill`, which
-is about the answer of a function. It can prove a rule of a **state machine**,
-because the whole machine is in the spec.
-
-So write the till of the shop as a state machine. The customer has to pay 7 and has
-one coupon, worth 10. This is all of it. Save it as `src/till.cljc`, in the same
-project:
-
-<!-- prove: the till -->
-```clojure
-(ns till)
-
-(def spec
-  {:domain/id :till/v1
-   :types
-   {:till/state   [:map {:closed true}
-                   [:to-pay [:int {:min -20 :max 20}]]
-                   [:coupons [:int {:min 0 :max 1}]]]
-    :till/nothing [:map {:closed true}]}
-   :laws
-   {:till/never-below-zero
-    {:kind   :invariant
-     :params {:state :till/state}
-     :assert [:>= [:get [:var :state] :to-pay] 0]}}
-   :machines
-   {:till/till
-    {:state      :till/state
-     :initial    {:to-pay 7 :coupons 1}
-     :invariants [:till/never-below-zero]
-     :terminal   [:= [:get [:var :state] :coupons] 0]
-     :transitions
-     {:till/use-coupon
-      {:id           :till/use-coupon
-       :state        :till/state
-       :input        :till/nothing
-       :input-domain [{}]
-       :guard        [:> [:get [:var :state] :coupons] 0]
-       :updates      {:to-pay  [:max 0 [:- [:get [:var :state] :to-pay] 10]]
-                      :coupons [:- [:get [:var :state] :coupons] 1]}}}}}})
-```
-
-- `:state` is the type of a state, and `:initial` is the first state.
-- `:invariants` are the laws that must hold in every state. The type allows numbers
-  below zero, so that the law has something to forbid.
-- `:terminal` says where the machine may stop.
-- `:transitions` are the steps. `:guard` says when a step may happen, and `:updates`
-  says what it changes. `:input` is what a step gets from outside. This one gets
-  nothing.
-
-`prove` finds the spec through a file `domain-gen.edn` in the project directory. It
-names the namespace and the directory of the source. `prove` reads the source as
-data, and the file name must end in `.cljc`:
-
-<!-- prove: domain-gen.edn -->
-```clojure
-{:namespace till :output-dir "src"}
-```
-
-The prover and the model checker are separate libraries. Add them to `deps.edn` as
-an alias, so that only `prove` loads them:
-
-<!-- prove: the deps.edn -->
-```clojure
-{:paths ["src"]
- :deps {io.github.hive-agi/hive-domain {:mvn/version "0.5.2"}}
- :aliases
- {:prove
-  {:extra-paths ["classes"]
-   :extra-deps {io.github.hive-agi/hive-ansatz {:mvn/version "0.1.7"}
-                org.replikativ/ansatz          {:mvn/version "0.2.748"}
-                io.github.hive-agi/recife      {:mvn/version "0.23.1"}
-                io.github.hive-agi/hive-recife {:mvn/version "0.2.5"
-                                                :exclusions [pfeodrippe/recife]}
-                io.github.hive-agi/tla-edn     {:mvn/version "0.33.0"}}
-   :main-opts ["-m" "hive-domain.workspace" "prove"]}}}
-```
-
-The model checker writes into `classes`, so make that directory first:
-
-```bash
-mkdir -p classes
-clojure -J-Xmx3g -M:prove
-```
-
-After some technical lines it ends with:
-
-<!-- prove: the end of the till run -->
-```text
-── shop                     /home/you/shop/src/shop.evidence.edn  {:model-checked 1, :proven 1}
-OK 1 module(s) verified
-```
-
-That is one law with two kinds of evidence: the model checker visited every state,
-and the prover found a proof. The file it names holds both.
-
-Now make the old mistake again: write `[:- [:get [:var :state] :to-pay] 10]` without
-the `:max`. `prove` ends with exit code 1 and this line, and the file holds the way to
-the broken state `{:to-pay -3, :coupons 0}`:
-
-<!-- prove: the end of the broken till run -->
-```text
-FAILED shop: failures {:kernel-refused 1, :not-inductive 1, :tlc-violation 1}
-```
-
-## A machine that may stop only where it says so
-
-Here is a machine with more than one end, the life of an order: a draft is paid or
-cancelled, and a paid order is shipped. `:terminal` names the states
-where the machine may stop:
-
-<!-- source: examples/hive_domain/examples/state_machine.cljc -->
-```clojure
-     :terminal [:in [:get [:var :state] :status] #{:shipped :cancelled}]
-```
-
-`domain/check` walks through the states the machine can reach, at most 10000 of them.
-If you forget an end, it finds the state where the order is stuck, and refuses the
-domain:
-
-<!-- output: hive-domain.examples.state-machine -->
-```text
-both ends declared: valid
-cancelled forgotten: refused
-  dead end: {:status :cancelled}
-no end declared: refused
-  dead end: {:status :cancelled}
-  dead end: {:status :shipped}
-```
-
-The whole file is
-[state_machine.cljc](examples/hive_domain/examples/state_machine.cljc).
-
-## What you get from one spec
-
-| From the spec | How |
-|---|---|
-| Validators, error explanations and JSON Schema for each type | `domain/compile-domain` |
-| Errors in the spec: missing names, dead ends, steps that leave the state type | `domain/check` |
-| Proofs and model checks, with a file that records them | the `prove` task |
-| Types for Typed Clojure | the `typed` task |
-| Protocols, records and checked wrappers for each service. Only for a spec that was read from `.proto` files | the `protocols`, `records` and `contracts` tasks |
-| A TLA+ module for each state machine | the `tla` task |
-
-hive-domain also **reads** `.proto` files and makes a spec from them (the `gen`
-task, which needs `protoc`). It does not write `.proto` files, and it does not
-write OpenAPI. Because a spec is plain data, both are short to write yourself. The
-example [one_spec.clj](examples/hive_domain/examples/one_spec.clj) does it. This is
-a part of what it prints:
-
-<!-- part of output: hive-domain.examples.one-spec -->
+<!-- source: examples/order/proto/order/v1/order.proto -->
 ```proto
-message SellRequest {
-  int64 free = 1 [(buf.validate.field).int64 = {gte: 0, lte: 5}];
-  int64 wanted = 2 [(buf.validate.field).int64 = {gte: 1, lte: 5}];
-}
-
-service Tickets {
-  rpc Sell(SellRequest) returns (SellAnswer);
-}
+  rpc Ship(Caller) returns (Order) {
+    option (hive.domain.v1.guard) =
+      "[:and [:= [:get [:var :input] :role] :shop]"
+      "      [:= [:get [:var :state] :status] :open]"
+      "      [:= [:get [:var :state] :paid] [:get [:var :state] :total]]]";
+    option (hive.domain.v1.updates) = "{:status :shipped}";
+    option (hive.domain.v1.fairness) = "weak";
+  }
 ```
 
-The tasks work on a directory with a file `domain-gen.edn`. The
-[reference](doc/reference.md#repository-tasks) explains each of them.
+The laws say what must hold, whatever calls arrive and in whatever order:
 
-## What is proven, and what is only tested
+<!-- source: examples/order/proto/order/v1/order.proto -->
+```proto
+  // Safety: no order goes out before it is paid in full.
+  option (hive.domain.v1.law) =
+    "{:id :order/shipped-is-paid :kind :invariant :params {:state :order.v1/order}"
+    " :assert [:implies [:= [:get [:var :state] :status] :shipped]"
+    "                   [:= [:get [:var :state] :paid] [:get [:var :state] :total]]]}";
+  option (hive.domain.v1.machine_invariants) = ":order/shipped-is-paid";
 
-The `prove` task looks for evidence for each law and writes it to a file. This is
-what it finds for the example [box-office](examples/box-office/README.md), where
-five seats are sold one at a time:
-
-<!-- prove: the summary -->
-```text
-seats-add-up: proven, 2 proofs checked by the kernel
-sold-out-in-the-end: model-checked, holds in the model, 6 states visited
-total-is-seats-times-price: unproven, no evidence
+  // Liveness: an order that is paid in full goes out in the end.
+  option (hive.domain.v1.law) =
+    "{:id :order/paid-is-shipped :kind :leads-to :params {:state :order.v1/order}"
+    " :when [:= [:get [:var :state] :paid] [:get [:var :state] :total]]"
+    " :assert [:= [:get [:var :state] :status] :shipped]}";
+  option (hive.domain.v1.machine_liveness) = ":order/paid-is-shipped";
 ```
 
-The words have an exact meaning:
+This is the whole file: [order.proto](examples/order/proto/order/v1/order.proto).
 
-- **proven**: there is a mathematical proof, and a small program, the kernel,
-  checked it. The prover is [Ansatz](https://github.com/replikativ/ansatz).
-- **model-checked**: a model checker (TLC, from the TLA+ tools) visited every state
-  of the model, and the law held. This says nothing about larger numbers than those
-  in the model.
-- **tested**: your function ran on examples, and the law held each time. You record
-  this yourself; `prove` does not run your code.
-- **unproven**: there is no evidence. The law may still be true.
+## Code out
 
-If a state machine breaks one of its laws, `prove` fails with exit code 1, and the
-file keeps the way to the broken state. Here is the same example with a false law
-added:
-
-<!-- prove: the summary with the false law -->
+<!-- emit: the run -->
 ```text
-never-sold-out: failed, broken after 5 steps, in {:free 0, :sold 5}
-seats-add-up: proven, 2 proofs checked by the kernel
-sold-out-in-the-end: model-checked, holds in the model, 6 states visited
-total-is-seats-times-price: unproven, no evidence
+Go: 552 cases, all agree with the model
+TypeScript: 552 cases, all agree with the model
+Elm: 552 cases, all agree with the model
+Python: 552 cases, all agree with the model
+Clojure: 552 cases, all agree with the model
+```
+
+A case is a state the order can reach, together with one input. Before a file is
+written, its code runs on every case, with the tools of its own language. One wrong
+answer, and the file is not written.
+
+This is the guard of `Ship` in Go, and then in Python:
+
+<!-- source: examples/order/generated/go/orders.go -->
+```go
+	if !((in.Role == OrderV1RoleShop) && (s.Status == OrderV1StatusOpen) && (s.Paid == s.Total)) {
+		return RefusalUnnamed
+	}
+```
+
+<!-- source: examples/order/generated/python/shop/order.py -->
+```python
+    if not ((input.role == Role.SHOP) and (state.status == Status.OPEN) and (state.paid == state.total)):
+        return Refusal.UNNAMED
+```
+
+Each file holds the types with their limits, a function for each call, and the laws as
+functions: see [examples/order/generated](examples/order/generated). The same spec also gives
+JSON Schema, a TLA+ module, types for Typed Clojure, and the table of cases as data, for tests
+in any other language.
+
+## Correct by construction
+
+You can write code first and look for its mistakes later. Or you can state the rules
+first and derive the code from them, so that it is correct by construction (CbC).
+hive-domain is the core of this second way:
+
+1. **State** a rule once, next to the message it is about.
+2. **Check** it. `gen` refuses a rule that it cannot read, a step that leaves its type,
+   and a machine that can get stuck, and it names the state.
+3. **Prove** it. `prove` looks for evidence for each law.
+4. **Derive** the code of every language from the same rules.
+
+For the order, `prove` finds this:
+
+<!-- prove: the order -->
+```text
+cancelled-is-unpaid: proven, 25 proofs checked by the kernel
+paid-is-shipped: model-checked, holds in the model, 23 states visited
+shipped-is-paid: proven, 25 proofs checked by the kernel
+```
+
+`proven`: the kernel of [Ansatz](https://github.com/replikativ/ansatz), a small program,
+checked a mathematical proof. `model-checked`: TLC, the model checker of TLA+, visited
+every state. `prove` also looks for a condition that you could drop without breaking a law.
+Take the law `cancelled-is-unpaid` away, and `prove` fails: nothing says any more why only
+an unpaid order may be cancelled.
+
+## Safety and liveness
+
+A **safety** law says that something bad never happens. A **liveness** law says that
+something good happens in the end. You want both: a service that never answers keeps every
+safety law.
+
+Liveness needs `fairness`: if `Ship` stays possible, it is done at some point. (Without the
+option, hive-domain assumes only that the service goes on.) A liveness law is only ever
+`model-checked`, never `proven`. If you promise too much, `prove` fails.
+"Every open order ends" is false, because nobody has to pay:
+
+<!-- prove: the false promise -->
+```text
+FAILED order: failures {:tlc-violation 1}
+```
+
+## In real projects
+
+- **sisf-sync** (private) is a Go service that keeps an old and a new system in step. Its
+  contracts are `.proto` files with rules. `protoc-gen-go` writes the messages, and
+  hive-domain writes a table of cases for each state machine. The Go tests run handwritten
+  code against 38 tables with about 197,000 cases. So you can keep your own code, and let
+  the rules judge it.
+- **[proved-todo](https://github.com/hive-agi/autonomous/tree/main/example/proved-todo)**
+  (public) is a todo list for people and for AI agents. The page, the server and the tools
+  of the agent share the types of one `.proto` file and the rules of one spec.
+
+## protoc, and our fork of protoc-plugin
+
+`protoc` and its plugins write the messages and the gRPC code. hive-domain writes the rules.
+Both read the same file.
+
+For Clojure, the plugin is `protoc-gen-clojure` from
+[Protojure](https://github.com/protojure/protoc-plugin). Its last release, 2.1.2 from 2022,
+refuses a proto3 file with `optional` fields. Our fork,
+[hive-agi/protoc-plugin](https://github.com/hive-agi/protoc-plugin), reads them, and keeps
+"not set" apart from zero. The task `protojure` runs the plugin, and
+[`hive-domain.protojure`](doc/reference.md#ports-records-and-contracts-from-proto) translates
+its messages into the types of the spec, so that a wrapper around your service can refuse a
+bad request or a bad answer. The other languages do not need the fork.
+
+## Compared with other tools
+
+| Tool | Good at | hive-domain |
+|---|---|---|
+| [protovalidate](https://github.com/bufbuild/protovalidate) | Checks one message at run time, in many languages | Reads its limits for numbers and texts. Adds rules between a state, a call and the next state |
+| [TypeSpec](https://typespec.io/) | Describes an API, and writes OpenAPI, JSON Schema and Protobuf | Adds behaviour and laws. Writes no OpenAPI |
+| [XState](https://stately.ai/docs/xstate) | Runs state machines in JavaScript and TypeScript, and finds paths for tests | Proves laws, and writes more languages. Runs nothing for you |
+| [Quint](https://quint-lang.org/), TLA+ | Model checking of whole distributed systems | Says less, but also writes the code |
+| [Dafny](https://dafny.org/) | Proves whole programs, with loops and data structures | Proves only the rules. Your program stays in your language |
+| [Event-B](https://event-b.org/) | Correct by construction in many steps, from an abstract model down | One step, from the rules to the code. Starts from a `.proto` file |
+
+## Run it
+
+You need Java 21 or later, the [Clojure CLI](https://clojure.org/guides/install_clojure),
+`protoc`, and the tools of each language you write. In a clone of this repository:
+
+```bash
+# from the .proto file to the spec
+clojure -M:dev -m hive-domain.workspace gen order
+
+# from the spec to the code
+clojure -M:dev:emit-js:emit-elm:emit-python -m hive-domain.examples.order
+
+# evidence for the laws: downloads the prover and the model checker, needs 3 GB
+mkdir -p classes
+clojure -J-Xmx3g -M:dev:test-tla:test-kernel:recife-test -m hive-domain.workspace prove order
+clojure -M:dev -m hive-domain.examples.evidence examples/order/src/order.evidence.edn
+```
+
+In your own project, take it from Clojars. The emitters for JavaScript, Elm and Python are
+jars of their own (`hive-domain-emit-js`, `-elm`, `-python`):
+
+```clojure
+io.github.hive-agi/hive-domain {:mvn/version "0.5.3"}
 ```
 
 ## Limits
 
-- **Proofs are about the spec, not about code you write by hand.** For your own
-  functions, you test the laws, as on the first screen.
-- **An open law does not fail `prove`.** `prove` ends with `OK` when a law is
-  `unproven`, if at least one other law has evidence. A false law of an operation
-  also stays `unproven`, because `prove` does not look for its counterexample. If a
-  state machine has invariants without a proof, the `OK` line counts them. Write
-  `:assurance :proven` in a law to require more.
-- **`check` is not `prove`.** `check` does not tell you that a machine breaks one of
-  its invariants. It also accepts a law between input and output that reads a field
-  which does not exist.
-- **The prover gets a small language**: whole numbers with `+`, `-`, comparisons,
-  and, or, not, if, min and max, and the values of an enum. A law that multiplies
-  two fields stays `unproven`.
-- **A law that something happens in the end is never `proven`**, only
-  `model-checked`.
-- **`check` looks at 10000 states at most.** For a larger machine it answers `:status
-  :incomplete` under `:undeclared-dead-ends`, and `:valid?` can be true although there
-  is a dead end further on. `(domain/check spec {:exploration-limit 50000})` goes
-  further.
-- **State machines must be finite.** Give every number a smallest and a largest
-  value. If the state type has more than 10000 values, you must list the states
-  yourself (`:state-domain`).
-- `prove` needs more libraries and 3 GB of memory. The command is in the
-  [box-office example](examples/box-office/README.md#run-it).
+- **A proof is about the rules**, not about the code around them. The generators are not
+  proven either. That is why their code must agree with the model on every case.
+- **A machine is finite.** Every number needs a smallest and a largest value.
+- **The prover knows a small language**: whole numbers with `+` and `-`, comparisons, and, or,
+  not, if, min, max, and enums. A law that multiplies two fields is never `proven`.
+- **The generated code has its own types.** You copy the values from the messages of `protoc`.
+
+The [tutorial](doc/tutorial.md#limits) has the full list.
 
 ## Where to read on
 
-- [examples/](examples/README.md): all examples, the small ones first.
-- [doc/reference.md](doc/reference.md): every rule and option.
-- [CHANGELOG.md](CHANGELOG.md): what changed in each version.
-- [doc/domain-exits.md](doc/domain-exits.md): when a step leaves the state type, and
-  how to fix it.
-- [doc/core-emitters.md](doc/core-emitters.md): one state machine as CLJC,
-  JavaScript, TypeScript, Elm or Python.
-- [doc/go-emitter.md](doc/go-emitter.md): Go code from a state machine.
-- [doc/composition.md](doc/composition.md): a design for joining several machines.
-  It is not built.
-
-To run the tests of the library itself: `clojure -J-Xmx3g -M:test`. The
-[reference](doc/reference.md#prototype) has the details.
-
-## Status
-
-Young, and used in our own projects. Versions before 1.0 can break callers. The
-[changelog](CHANGELOG.md) says which ones do, and how to upgrade.
+- [Tutorial](doc/tutorial.md): the same in Clojure, without a `.proto` file.
+- [Examples](examples/README.md), the small ones first.
+- [Reference](doc/reference.md): every option and task, with the
+  [options of the `.proto` file](doc/reference.md#behaviour-options-one-proto-one-machine).
+- The generated code: [Go](doc/go-emitter.md), and [the other languages](doc/core-emitters.md).
+- [Changelog](CHANGELOG.md). The library is young: versions before 1.0 can break callers.
 
 ## Licence
 
-MIT + No Capture License 1.1 ([`LICENSE`](LICENSE)), as one licence. The source
-is available; it is not an OSI open source licence. Commercial use is free. The
-licence excludes the parties its section 2(a) describes. It is not compatible
-with the GPL or the AGPL.
-
-`proto/buf/validate/validate.proto` is from
-[protovalidate](https://github.com/bufbuild/protovalidate) and keeps its
-Apache-2.0 licence.
+MIT + No Capture License 1.1 ([`LICENSE`](LICENSE)), as one licence. The source is available;
+it is not an OSI open source licence. Commercial use is free. The licence excludes the parties
+its section 2(a) describes. It is not compatible with the GPL or the AGPL.
+`proto/buf/validate/validate.proto` is from protovalidate and keeps its Apache-2.0 licence.

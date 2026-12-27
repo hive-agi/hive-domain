@@ -48,9 +48,14 @@
                               (:machines artifact))))
 
 (defn- every-obligation
-  "The laws' and the machines' obligations by id. Throws when two have one id."
+  "The laws' and the machines' obligations by id. Throws when two have one id,
+   and when a machine's has the id of any law, one without an obligation
+   included: a result under that id would be read as the law's."
   [artifact]
-  (oid/distinct-index (obligations artifact) (machine-obligations artifact)))
+  (let [generated (machine-obligations artifact)
+        laws (into {} (map (fn [[id law]] [id {:law id :kind (:kind law)}])) (:laws artifact))]
+    (oid/distinct-index laws generated)
+    (into (obligations artifact) generated)))
 
 (defn- rejected
   "The result of an obligation the kernel refused, or whose certificate does
@@ -327,14 +332,15 @@
         (assoc-in [:report :assurance] (assurance artifact results)))))
 
 (defn certificate-index
-  "The persistable certificate index of `artifact`'s proofs: law id -> the
-   certificate, for kernel-VERIFIED proofs only. Refuted, rejected, errored and
-   unsupported results never enter the index."
+  "The persistable certificate index of `artifact`'s proofs: obligation id ->
+   the certificate, for kernel-VERIFIED proofs only, each under the obligation
+   its result names as `:law`. Refuted, rejected, errored and unsupported
+   results never enter the index."
   [artifact]
   (into (sorted-map)
-        (keep (fn [[id result]]
-                (when (and (= :proven (:status result)) (true? (:verified? result)))
-                  [id (:certificate result)])))
+        (keep (fn [[id {:keys [law status verified? certificate]}]]
+                (when (and (= id law) (= :proven status) (true? verified?))
+                  [id certificate])))
         (:proofs artifact)))
 
 (defn write-index!
