@@ -115,6 +115,14 @@
     ;; the guards of the publication keep every step inside the type
     (is (= 0 (:exits (verdict :publish identity))))))
 
+(deftest the-gate-answer-says-when-the-near-cases-reached-the-cap
+  (with-hosts
+    ;; every comparison of these stays inside the check scope
+    (is (false? (:capped? (verdict :leap identity))))
+    (is (false? (:capped? (verdict :publish identity))))
+    ;; the walk's slack of 2000 over a million values needs more than the cap
+    (is (true? (:capped? (verdict :walk identity))))))
+
 (defn- typed-spec
   "A machine whose state type is named `state-type` and whose enum `enum-type`."
   [state-type enum-type]

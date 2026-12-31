@@ -162,10 +162,15 @@
                  (map check-text checks)
                  ["\treturn RefusalNone" "}"])))
 
-(defn- enabled-fn-text [{:keys [go-name] :as t}]
-  (lines [(str "// " go-name "Enabled reports whether the guard holds.")
+(defn- enabled-fn-text
+  "True only for values of the types: a zero value of a struct may be outside its
+   type, and a guard that does not read the field would hold for it."
+  [{:keys [go-name] :as t}]
+  (lines [(str "// " go-name "Enabled reports whether the guard holds. It is false for a value"
+               " outside its type.")
           (str "func " go-name "Enabled" (signature t) " bool {")
-          (str "\treturn " go-name "Refusal(s, in) == RefusalNone")
+          (str "\treturn s.Validate() == nil && in.Validate() == nil && " go-name
+               "Refusal(s, in) == RefusalNone")
           "}"]))
 
 (defn- update-fn-text [t {:keys [fn-name field-key go-type text]}]

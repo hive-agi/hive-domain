@@ -120,7 +120,8 @@
       (let [artifact (compiled run (spec run machine))
             step (first (filter #(= :inductive-step (:kind %))
                                 (vals (proof/machine-obligations artifact))))]
-        (is (= (if (= "wider-step" run) [:transition-state-differs] [])
+        (is (= (if (= "wider-step" run) [:transition-state-differs]
+                 [:reachable-violates-invariant])
                (mapv :reason (:errors (domain/check (spec run machine))))))
         (is (false-somewhere? artifact) "its invariant is false")
         (is (= {:status :unsupported :reason reason}

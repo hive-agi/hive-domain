@@ -142,21 +142,8 @@
                      :input :counter/nothing :input-domain [{}]
                      :guard [:< n end] :updates {:n [:+ n 1]}}}}}}))
 
-(deftest the-limits-of-check-that-the-readme-names
-  ;; When one of these fails, `check` became better: change doc/tutorial.md.
-  (testing "an invariant that a reachable state breaks"
-    (let [spec (-> (example-evidence/box-office)
-                   (assoc-in [:laws :tickets/never-sold-out]
-                             {:kind :invariant
-                              :params {:state :tickets/hall}
-                              :assert [:> [:get [:var :state] :free] 0]})
-                   (update-in [:machines :tickets/box-office :invariants]
-                              conj :tickets/never-sold-out))]
-      (is (:valid? (domain/check spec)))))
-  (testing "a law between input and output that reads a field that does not exist"
-    (is (:valid? (domain/check (assoc-in first-domain/spec
-                                         [:laws :tickets/seats-add-up :assert]
-                                         [:= [:get [:var :output] :no-such-field] 0])))))
+(deftest the-limit-of-check-that-the-tutorial-names
+  ;; doc/tutorial.md, Limits. When this fails, `check` became better: change it.
   (testing "a dead end after the first 10000 states"
     (let [spec (counter 10050)
           found (domain/check spec)]
@@ -167,7 +154,15 @@
         (let [further (domain/check spec {:exploration-limit 50000})]
           (is (not (:valid? further)))
           (is (= [{:n 10050}]
-                 (get-in further [:undeclared-dead-ends :counter/counter :states]))))))))
+                 (get-in further [:undeclared-dead-ends :counter/counter :states])))))
+      (testing "with an invariant the answer is not valid, but not decided"
+        (let [listed (-> spec
+                         (assoc-in [:laws :counter/small]
+                                   {:kind :invariant :params {:state :counter/state}
+                                    :assert [:<= [:get [:var :state] :n] 10050]})
+                         (assoc-in [:machines :counter/counter :invariants] [:counter/small]))]
+          (is (= [[:law-not-decided 10000]]
+                 (map (juxt :reason :explored) (:errors (domain/check listed))))))))))
 
 (deftest what-the-reference-says-about-a-premise-that-never-holds
   ;; doc/reference.md, "A premise that never holds".

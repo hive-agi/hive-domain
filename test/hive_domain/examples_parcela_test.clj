@@ -54,7 +54,7 @@
 (deftest every-obligation-of-the-example-lowers-to-the-kernel-fragment
   (doseq [[spec compile] [[(parcela/spec) domain/compile-domain]
                           [(parcela/defective-spec) refused/exits-only]
-                          [(parcela/stale-row-spec) domain/compile-domain]]
+                          [(parcela/stale-row-spec) refused/step-breaks-only]]
           :let [artifact (compile spec)]]
     (testing "the inductive obligations: 9 invariants x (init + 13 steps)"
       (let [declared (proof/machine-obligations artifact)]
@@ -108,7 +108,7 @@
                                       (:steps (reachable artifact))))))))
     (testing "the widest stale row keeps every invariant and still breaks the step"
       (let [spec (parcela/stale-row-spec)
-            {:keys [states steps]} (reachable (domain/compile-domain spec))]
+            {:keys [states steps]} (reachable (refused/step-breaks-only spec))]
         (is (every? (fn [state] (every? #(holds? spec (id %) state) parcela/invariant-labels))
                     states))
         (is (= #{(id "edit-details")}

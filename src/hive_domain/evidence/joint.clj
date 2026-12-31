@@ -54,17 +54,26 @@
   (transduce (map (comp count :input-domain val)) + 1
              (get-in spec [:machines machine-id :transitions])))
 
+(defn- states?
+  "True when the certificate `bundle` has for `obligation` states the theorem
+   `restate` gives it under the invariants the certificate records."
+  [restate bundle {:keys [law] :as obligation}]
+  (let [certificate (get-in bundle [:certificates law])]
+    (proof/states-obligation? (inductive/as-assumed restate obligation certificate)
+                              certificate)))
+
 (defn mismatches
   "Every machine invariant `bundle` stamps `:proven` whose certificates are not
    those of the obligations the normalized `spec` declares, as
    `{:path :claimed :supported}`: fewer or other obligations than the
-   transitions and inputs of `spec` give, an obligation without a certificate, a
-   certificate for another theorem, or one whose record of the invariants it
-   assumed is not what that theorem assumes. `premises` is a delay of the
+   transitions and inputs of `spec` give, an obligation without a certificate, or
+   a certificate for another theorem than the one `spec` gives under exactly the
+   invariants the certificate says it assumed. `premises` is a delay of the
    spec's `hive-domain.premise/report`."
   [spec premises bundle]
   (vec
    (for [claims-on [(delay (law-claims spec @premises))]
+         restate [(inductive/restating (:types spec) (:machines spec) #(@claims-on %))]
          [machine-id {:keys [invariants]}] (:machines bundle)
          :let [stamped (into #{} (keep (fn [[id entry]]
                                          (when (= :proven (:status entry)) id)))
@@ -82,9 +91,7 @@
                          (count obligations)
                          (count listed))
                    (not= (set (map :law obligations)) listed)
-                   (not-every? #(proof/states-obligation?
-                                 % (get-in bundle [:certificates (:law %)]))
-                               obligations))]
+                   (not-every? #(states? restate bundle %) obligations))]
      {:path [:machines machine-id :invariants id]
       :claimed :proven :supported :unproven})))
 
@@ -92,7 +99,8 @@
   "Why each machine invariant `bundle` could not prove is open, as lines to
    print: first those with an obligation that is not proven, with how many and
    why, then those whose own obligations are all proven, grouped by the
-   invariants they assume that are not."
+   invariants they assume that are not and by why proving them again without
+   those stopped, if it did."
   [bundle]
   (for [[machine-id report] (sort-by key (:inductive bundle))
         :let [open (sort-by key (filter #(= :open (:status (val %))) report))
@@ -102,9 +110,12 @@
                 (str id " open: " (count failing) " of " obligations
                      " obligations not proven "
                      (pr-str (frequencies (map (juxt :status :reason) failing)))))
-              (for [[causes group] (sort-by (comp pr-str key)
-                                            (group-by (comp :assumes-unproven val) resting))]
+              (for [[[causes stopped] group]
+                    (sort-by (comp pr-str key)
+                             (group-by (comp (juxt :assumes-unproven :retry-stopped) val)
+                                       resting))]
                 (str (str/join " " (map key group))
                      " open: own obligations proven, but they assume "
-                     (str/join " " causes))))]
+                     (str/join " " causes)
+                     (when stopped (str "; retry stopped " (pr-str stopped))))))]
     (str machine-id " " line)))

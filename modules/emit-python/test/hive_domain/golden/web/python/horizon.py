@@ -12,8 +12,9 @@ is never an exception:
   Invalid(part, problem)  part is transition, state, input or next
 The transitions, each also a function with the same answer:
   horizon/save  save(state, input: Pass)
-For a transition t, t_refusal answers the Refusal or None, and t_enabled a bool.
-Those two and the invariants expect values of their types.
+For a transition t, t_refusal answers the Refusal or None, and t_enabled a bool,
+False for a state or an input outside its type. t_refusal and the invariants
+expect values of their types.
 
 validate_state and its siblings answer None for a value of the type, else
 the first Problem, so None is the good answer. A type is exact: neither True nor
@@ -200,8 +201,12 @@ def save_refusal(state: State, input: Pass) -> Refusal | None:
 
 
 def save_enabled(state: State, input: Pass) -> bool:
-    """True when the guard of horizon/save holds."""
-    return save_refusal(state, input) is None
+    """True when the guard of horizon/save holds. False for a value outside its type."""
+    return (
+        validate_state(state) is None
+        and validate_pass(input) is None
+        and save_refusal(state, input) is None
+    )
 
 
 def save(state: State, input: Pass) -> Step:

@@ -112,10 +112,13 @@
               :operator op :law :t/law}
              (ansatz/lower {:law :t/law :expression expression}))
           (pr-str expression))))
-  (testing "TLA+ emits the two operators"
-    (is (= "(7 \\div 2)" (tla/expression [:quot 7 2] {})))
-    (is (= "(7 % 2)" (tla/expression [:mod 7 2] {})))
-    (is (= "((x \\div 2) = 0)" (tla/expression [:= [:quot [:get [:var :state] :x] 2] 0] {}))))
+  (testing "TLA+ divides the absolute values and sets the sign; `%` is `:mod`"
+    (is (= (str "(LET expr_q1 == (x) expr_q2 == (-2)"
+                " expr_q3 == (IF expr_q1 < 0 THEN -expr_q1 ELSE expr_q1)"
+                " \\div (IF expr_q2 < 0 THEN -expr_q2 ELSE expr_q2)"
+                " IN IF (expr_q1 < 0) = (expr_q2 < 0) THEN expr_q3 ELSE -expr_q3)")
+           (tla/expression [:quot [:get [:var :state] :x] -2] {})))
+    (is (= "(7 % 2)" (tla/expression [:mod 7 2] {}))))
   (testing "each is exactly two arguments"
     (doseq [op [:quot :mod]]
       (doseq [args [[] [1] [1 2 3]]]

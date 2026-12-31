@@ -1623,8 +1623,8 @@
         "an argument that names the caller's result")))
 
 (def old-name-contracts
-  "Review r1 B1: ops whose written variables include both :x and :a/x, which
-   `rf/old-var` maps to the one name :old/x."
+  "Ops whose written variables include both :x and :a/x, which once had the one
+   old name :old/x."
   {:contracts
    {:setax {:params [:n] :pre true :frame #{:a/x} :effect {:a/x (var* :n)} :result 1
             :post [:and [:= (var* :a/x) (var* :n)] [:= ret* 1]]}
@@ -1648,13 +1648,19 @@
 
 (deftest written-variables-never-share-an-old-name
   (testing "the :into target against the op's frame, both ways, and the plain call's own frame"
-    (doseq [[op {:keys [triple from to]}] old-name-triples]
+    (doseq [[op {:keys [triple from to]}] old-name-triples
+            :let [refuted-ids (fn [t]
+                                (set (keep (fn [{:keys [id expression]}]
+                                             (when (rf/counterexample expression [0 1 2 5 7]) id))
+                                           (rf/side-conditions t old-name-contracts))))]]
       (testing (str op)
         (is (= to (rf/run (:stmt triple) from old-name-contracts)) "the run really breaks Q")
-        (is (= [{:reason :old-name-collision :op op :vars #{:x :a/x}}]
-               (refusals triple old-name-contracts)))
-        (is (not (rf/complete? triple old-name-contracts))))))
-  (testing "distinct old names are not refused"
+        (is (empty? (refusals triple old-name-contracts)))
+        (is (= #{:refine/s.post} (refuted-ids triple)) "and so does the condition")
+        (is (= #{} (refuted-ids (assoc triple :post [:and [:= x* (:x to)]
+                                                     [:= (var* :a/x) (:a/x to)]])))
+            "a true Q is not refused for the names"))))
+  (testing "distinct names are not refused"
     (is (empty? (refusals {:pre [:= (var* :a/y) 5] :post [:= x* 1] :frame #{:x :a/y}
                            :stmt [:call :setx {:n 7} :into :a/y]}
                           old-name-contracts)))))

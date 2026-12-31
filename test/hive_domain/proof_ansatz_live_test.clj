@@ -993,10 +993,9 @@
             backend (guarded (proof/ansatz-backend ports))
             result (proof/prove! artifact backend)
             report (get-in result [:report :assurance :inductive machine])]
-        (testing "the initial state and the step are both kernel-verified, but the
-                  step assumes the invariant that is not inductive"
-          (is (= {:status :open :obligations 2 :assumes-unproven [low]}
-                 (get report conserved))
+        (testing "the initial state and the step are both kernel-verified, the step
+                  without the invariant that is not inductive"
+          (is (= {:status :proven :obligations 2} (get report conserved))
               (pr-str (get report conserved))))
         (testing "the kernel refuses the step of the invariant that is not
                   inductive, and the report names its transition and input"
@@ -1028,10 +1027,9 @@
             result (proof/prove! (domain/compile-domain (job-spec run))
                                  (guarded (proof/ansatz-backend ports)))
             report (get-in result [:report :assurance :inductive machine])]
-        (testing "every obligation of an invariant over an enum phase is
-                  kernel-verified, assuming the invariant that is not inductive"
-          (is (= {:status :open :obligations 4 :assumes-unproven [(id "never-done")]}
-                 (get report (id "idle-is-fresh")))
+        (testing "an invariant over an enum phase is kernel-verified inductive,
+                  without the one that is not"
+          (is (= {:status :proven :obligations 4} (get report (id "idle-is-fresh")))
               (pr-str (get report (id "idle-is-fresh")))))
         (testing "the invariant that is not inductive is refused at the move that
                   breaks it, and only there"

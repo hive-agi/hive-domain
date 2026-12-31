@@ -4,9 +4,18 @@
    field, and a few values drawn between them. A text that writes 3999 where the
    model says 2000 answers every case of a small check scope as the model does.
 
-   A sample: one field is moved at a time, by the distance between the two sides. A
-   threshold behind another one, and the edge of a comparison that multiplies the
-   field, are not reached.
+   A sample. Around a point, one field is moved at a time to where its
+   comparison's two sides are equal: by the gap between them, and by the gap
+   divided by the factor of the field and rounded to both sides, then one less
+   and one more; the search starts again
+   from each point it found until nothing new appears, so a threshold behind
+   another one is reached from the state where the other holds, and a sum of
+   fields is solved for each one. The points beside a starting point are all
+   kept; the search on from them stops at `near-cases-limit` points, and `around`
+   says `:capped? true` when it did. What a sample still misses: a text wrong only
+   between two drawn values, a comparison solved by a product of two fields
+   (neither side is linear in one field), and a wrong constant that only the
+   search past the cap would reach.
 
    A POINT is `{:state value :input value}`, or `{:state value}` for what reads
    no input. RECORDS holds the record model of each of its roots.
@@ -108,20 +117,64 @@
 (defn- read-by [expressions]
   (distinct (mapcat expr/read-paths expressions)))
 
-(defn- across
-  "`point` with each integer that `comparison` reads moved to where both sides are
-   equal, one less and one more, as far as its type goes."
-  [by-path comparison point]
+(defn- gap-of
+  "The difference of the two sides of `comparison` at `point`, or nil when
+   either side is not an integer."
+  [comparison point]
   (let [[a b] (map #(expr/evaluate % point) comparison)]
     (when (and (integer? a) (integer? b))
-      (for [path (read-by comparison)
-            :let [field (by-path path)]
-            :when (= :int (:kind field))
-            distance (distinct [(-' b a) (-' a b)])
-            near [-1 0 1]
-            :let [value (+' (get-in point path) distance near)]
-            :when (types/value? field value)]
-        (assoc-in point path value)))))
+      (-' a b))))
+
+(defn- factor-of
+  "How far one step of the field at `path` moves the two sides of `comparison`
+   apart: the gap at the next value of the field less the gap at `point`."
+  [comparison point path]
+  (let [here (gap-of comparison point)
+        after (gap-of comparison (assoc-in point path (inc' (get-in point path))))]
+    (when (and here after)
+      (-' after here))))
+
+(defn- rounded
+  "The floor and the ceiling of `numerator` over `denominator`, both integers,
+   exact: one value when it divides."
+  [numerator denominator]
+  (let [[num den] (if (neg? denominator)
+                    [(-' numerator) (-' denominator)]
+                    [numerator denominator])
+        q (quot num den)
+        r (rem num den)]
+    (cond
+      (zero? r) [q q]
+      (neg? num) [(dec' q) q]
+      :else [q (inc' q)])))
+
+(defn- distances
+  "How far to move the field at `path` so that the two sides of `comparison` may
+   meet, from `point`: the whole gap between them, and the gap divided by the
+   factor of the field, rounded to both sides; each in both directions. The whole
+   gap is kept for a field whose first step moves nothing, as on the flat side of
+   a `:max`, where there is no factor to divide by. Nil when a side is no integer."
+  [comparison point path]
+  (when-let [here (gap-of comparison point)]
+    (let [factor (factor-of comparison point path)
+          divided (when (and factor (not (zero? factor)))
+                    (concat (rounded (-' here) factor) (rounded here factor)))]
+      (distinct (concat [(-' here) here] divided (map -' divided))))))
+
+(defn- across
+  "`point` with each integer that `comparison` reads moved by each of its
+   `distances`, one less and one more, as far as its type goes: to where both
+   sides are equal when the comparison is linear in that field, and by the whole
+   gap in any case."
+  [by-path comparison point]
+  (for [path (read-by comparison)
+        :let [field (by-path path)]
+        :when (= :int (:kind field))
+        distance (distances comparison point path)
+        near [-1 0 1]
+        :let [value (+' (get-in point path) distance near)]
+        :when (types/value? field value)]
+    (assoc-in point path value)))
 
 (defn- one-changed
   "`point` with one field of `paths` at another of its choices."
@@ -131,18 +184,65 @@
         :when (not= value (get-in point path))]
     (assoc-in point path value)))
 
+(def near-cases-limit
+  "The number of points at which `around` stops searching on from the points it
+   found. The points beside a starting point itself are all answered, also when
+   they alone are more than this. When the search reaches the limit `:capped?` is
+   true, so a caller can say the sample was cut short instead of letting it pass
+   silently."
+  6000)
+
+(defn- seeds-of
+  "The points beside each of `points`: both sides of each comparison one field can
+   reach, then each field at another of its choices. The points themselves are left
+   out."
+  [{:keys [by-path paths compared]} points]
+  (into [] (comp (distinct) (remove (set points)))
+        (concat (for [point points comparison compared
+                      moved (across by-path comparison point)]
+                  moved)
+                (mapcat #(one-changed by-path paths %) points))))
+
+(defn- search-near
+  "The points `seeds` reach through `compared`, `seen` holding the starts and
+   the seeds, as `{:points [..] :capped? bool}`. Every seed is answered; the
+   search adds to them up to `limit` points in all, and `:capped?` is true when
+   the limit stopped it."
+  [{:keys [by-path compared]} seeds seen limit]
+  (loop [order seeds seen seen at 0]
+    (cond
+      (<= limit (count order)) {:points (vec (take (max limit (count seeds)) order)) :capped? true}
+      (< at (count order))
+      (let [fresh (into [] (comp (distinct) (remove seen))
+                        (mapcat #(across by-path % (nth order at)) compared))]
+        (recur (into order fresh) (into seen fresh) (inc at)))
+      :else {:points (vec order) :capped? false})))
+
+(defn- near
+  "The points beside `points` that `expressions` may tell apart, as
+   `{:points [..] :capped? bool}`: all points beside a start, whatever `limit`
+   says, then both sides of a comparison reached from every point found, each one
+   taken in the order it was found, until nothing new appears. The starts
+   themselves are left out. `:capped?` is true when `limit` stopped the search,
+   with points still to visit."
+  [context points limit]
+  (let [seeds (seeds-of context points)]
+    (search-near context seeds (into (set points) seeds) limit)))
+
 (defn around
-  "Points of `records` near each of `points` that `expressions` may tell apart:
-   both sides of each comparison one field can reach, and each field they read at
-   its choices."
+  "Points of `records` near each of `points` that `expressions` may tell apart, as
+   `{:points [..] :capped? bool}`: both sides of each comparison they make, and
+   each field they read at the other choices of its type. These are always all
+   answered. The search then starts again from the points it found until nothing
+   new appears, so a comparison that another one hides is reached from the state
+   where the other holds; it stops at `near-cases-limit` points in all. `:capped?`
+   is true when that limit stopped the search, and is never silent."
   [records expressions points]
   (let [by-path (fields-by-path records)
         paths (filter by-path (read-by expressions))
         compared (distinct (mapcat comparisons expressions))]
-    (distinct (concat (for [point points comparison compared
-                            moved (across by-path comparison point)]
-                        moved)
-                      (mapcat #(one-changed by-path paths %) points)))))
+    (near {:by-path by-path :paths paths :compared compared}
+          points near-cases-limit)))
 
 (defn spread
   "At most `limit` of `xs`, evenly over all of them."

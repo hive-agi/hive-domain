@@ -135,9 +135,10 @@
 (deftest an-invariant-is-inductive-only-when-every-obligation-is-proven
   (let [result (proof/prove! @compiled (believing-all-but #{low-step}))
         report (get-in result [:report :assurance :inductive :tank/machine])]
-    (testing "the other is proven only under it, so it is open and names it"
-      (is (= {:status :open :obligations 2 :assumes-unproven [:tank/low]}
-             (:tank/conserved report))))
+    (testing "the other is proven again without assuming it"
+      (is (= {:status :proven :obligations 2} (:tank/conserved report)))
+      (is (= [:tank/conserved]
+             (get-in result [:proofs conserved-step :certificate :assumes]))))
     (testing "the invariant that is not inductive names the transition that breaks it"
       (is (= {:status :open
               :obligations 2

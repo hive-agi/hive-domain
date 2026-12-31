@@ -135,9 +135,9 @@ func CounterBumpRefusal(s CounterState, in CounterBumpInput) Refusal {
 	return RefusalNone
 }
 
-// CounterBumpEnabled reports whether the guard holds.
+// CounterBumpEnabled reports whether the guard holds. It is false for a value outside its type.
 func CounterBumpEnabled(s CounterState, in CounterBumpInput) bool {
-	return CounterBumpRefusal(s, in) == RefusalNone
+	return s.Validate() == nil && in.Validate() == nil && CounterBumpRefusal(s, in) == RefusalNone
 }
 
 // CounterBumpCount is the update of count: the value it takes when the step is taken.
@@ -175,9 +175,9 @@ func CounterCloseRefusal(s CounterState, in CounterBumpInput) Refusal {
 	return RefusalNone
 }
 
-// CounterCloseEnabled reports whether the guard holds.
+// CounterCloseEnabled reports whether the guard holds. It is false for a value outside its type.
 func CounterCloseEnabled(s CounterState, in CounterBumpInput) bool {
-	return CounterCloseRefusal(s, in) == RefusalNone
+	return s.Validate() == nil && in.Validate() == nil && CounterCloseRefusal(s, in) == RefusalNone
 }
 
 // CounterCloseStatus is the update of status: the value it takes when the step is taken.

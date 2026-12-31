@@ -10,6 +10,13 @@
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
 
+(defn- type-schema
+  "The schema of a type written as `{:schema form}` or as the bare form."
+  [definition]
+  (if (and (map? definition) (contains? definition :schema))
+    (:schema definition)
+    definition))
+
 (defn- composite? [form kind]
   (and (vector? form) (= kind (first form))))
 
@@ -59,7 +66,7 @@
   [form domain seen]
   (cond
     (and (named-type? domain form) (not (contains? seen form)))
-    (resolve-form (get-in domain [:types form :schema]) domain (conj seen form))
+    (resolve-form (type-schema (get-in domain [:types form])) domain (conj seen form))
     (composite? form :map) (resolve-map domain form seen)
     (composite? form :multi) (resolve-children form (partial resolve-branch domain seen))
     :else form))
@@ -69,7 +76,7 @@
    the root and in map and multi children: the form `finite-domain` derives
    from, and the form a lowering that cannot read a domain reference reads."
   [domain state]
-  (resolve-form (get-in domain [:types state :schema]) domain #{}))
+  (resolve-form (type-schema (get-in domain [:types state])) domain #{}))
 
 (defn- unsupported-field
   "First top-level state field whose own schema `finite/values` refuses."
@@ -100,7 +107,7 @@
 (defn- index-of
   "`{type-id neutral-type}` of a domain's types."
   [domain]
-  (into {} (map (fn [[type-id definition]] [type-id (adapter/raise (:schema definition))]))
+  (into {} (map (fn [[type-id definition]] [type-id (adapter/raise (type-schema definition))]))
         (:types domain)))
 
 (defn- keep-whole?
@@ -127,13 +134,16 @@
 
    The state type is raised to the neutral type and read by
    `hive-domain.core.state-domain`; a type it does not read whole keeps the
-   form-reading path."
+   form-reading path. A type may be `{:schema form}` or the bare form; one that
+   `domain` does not have is refused as `:unknown-type`."
   [domain state]
-  (let [schema (resolve-state-schema domain state)
-        raised (adapter/raise schema)]
-    (if (keep-whole? raised)
-      (legacy-path schema)
-      (lowered (neutral-state/finite-domain (index-of domain) raised)))))
+  (if-not (contains? (:types domain) state)
+    {:status :unsupported :reason :unknown-type :type state}
+    (let [schema (resolve-state-schema domain state)
+          raised (adapter/raise schema)]
+      (if (keep-whole? raised)
+        (legacy-path schema)
+        (lowered (neutral-state/finite-domain (index-of domain) raised))))))
 
 (m/=> resolve-state-schema [:=> [:cat :map :qualified-keyword] :any])
 (m/=> finite-domain [:=> [:cat :map :qualified-keyword] :map])

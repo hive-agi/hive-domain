@@ -134,4 +134,5 @@
            :cases (count (:cases export))
            :drawn (count (:cases evidence))
            :exits (count (:exits evidence))
-           :checks (count rows)})))))
+           :checks (count rows)
+           :capped? (:capped? evidence)})))))

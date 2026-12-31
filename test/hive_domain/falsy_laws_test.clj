@@ -88,10 +88,11 @@
                                                                   :assertion [:= flag false]})))]
                       (set (map :transition (mutate/unjustified machine)))))]
     (testing "no premise: the law is enforced at every step and kills the mutant"
-      (is (:valid? (domain/check (spec ::absent))))
-      (is (= [] (get-in (domain/check (spec ::absent))
-                        [:machines :flag/machine :vacuous-premises])))
-      (is (false? ((predicate ::absent) :go on)))
+      (is (= #{:step-violates-law} (reasons (spec ::absent))))
+      (is (= [] (get-in (check-machine/report (domain/normalize (spec ::absent)))
+                        [:flag/machine :vacuous-premises])))
+      (is (false? ((get-in (lowered (spec ::absent)) [:laws :flag/law :runtime :predicate])
+                   {:state off :input :go})))
       (is (= [off] (broken ::absent)))
       (is (= #{:flag/clear} (survivors ::absent))))
     (testing "a premise that never holds enforces nothing, so check refuses it"

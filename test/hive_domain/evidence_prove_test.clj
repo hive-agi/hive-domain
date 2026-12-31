@@ -90,6 +90,19 @@
                              :failed)]
         (is (= 1 (count (evidence/audit forged))))))))
 
+(deftest an-endless-run-without-a-name-refutes-the-laws-that-are-false-on-it
+  (let [refuted (fn [counterexample]
+                  (let [entry (get-in (bundle-of {:model-check
+                                                  (check-stub {:status :fail
+                                                               :details {:counterexample counterexample
+                                                                         :trace-info {:violation {:type :back-to-state}}}})}
+                                                 {})
+                                      [:machines machine :liveness :tank/eventually-drained])]
+                    [(:status entry) (get-in entry [:refuted :counterexample])]))
+        endless {:violation-type :liveness :length 2 :loop-to 0
+                 :states [{:hive-domain/state {:n 0 :m 3}} {:hive-domain/state {:n 1 :m 2}}]}]
+    (is (= [:failed endless] (refuted endless)) "and the user gets where the run goes back to")))
+
 (deftest a-violation-that-names-no-law-is-a-machine-failure
   (let [bundle (bundle-of {:model-check
                            (check-stub {:status :fail
@@ -346,7 +359,7 @@
   (let [store (atom {})
         kernel (assoc (#'base/kernel store #{})
                       :prover (fn [theorem _ _ _]
-                                (when (re-find #"^tank_low$|low_kstep" (str theorem))
+                                (when (base/low-theorems theorem)
                                   "omega failed")))
         art (proof/prove! (artifact) (proof/ansatz-backend kernel))]
     (evidence/bundle art {:module "tank"})))
@@ -556,19 +569,17 @@
                                              (assoc (#'base/kernel store #{}) :prover
                                                     (or (:prover patch)
                                                         (fn [theorem _ _ _]
-                                                          (when (re-find #"^tank_low$|low_kstep"
-                                                                         (str theorem))
+                                                          (when (base/low-theorems theorem)
                                                             "omega failed"))))))
                               {:module "tank"})))
         heap (bundle-of-kernel
               {:prover (fn [theorem _ _ _]
-                         (when (re-find #"^tank_low$|low_kstep" (str theorem))
+                         (when (base/low-theorems theorem)
                            "omega failed"))})
         budget (fn [store]
                  (let [kernel (assoc (#'base/kernel store #{})
                                      :prover (fn [theorem _ _ _]
-                                               (when (re-find #"^tank_low$|low_kstep"
-                                                              (str theorem))
+                                               (when (base/low-theorems theorem)
                                                  "Tactic error: omega work budget exhausted (1000000)")))]
                    (evidence/bundle (proof/prove! (artifact) (proof/ansatz-backend kernel))
                                     {:module "tank"})))

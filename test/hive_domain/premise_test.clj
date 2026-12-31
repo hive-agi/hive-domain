@@ -10,7 +10,9 @@
             [hive-domain.evidence :as evidence]
             [hive-domain.proof :as proof]
             [hive-domain.premise :as premise]
-            [hive-domain.expr :as expr]))
+            [hive-domain.expr :as expr]
+            [hive-domain.machine :as machine]
+            [hive-domain.workspace :as workspace]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -328,24 +330,64 @@
       (f spec))
     @calls))
 
-(deftest every-premise-of-a-spec-shares-one-budget
-  (testing "one premise is evaluated once by check and once by compile-domain"
-    (is (= [100000 100000]
-           (map #(evaluations % (never-holding 1 1)) [domain/check domain/compile-domain]))))
-  (testing "more laws or machines do not cost more"
-    (is (= [100000 100000]
-           (map #(evaluations % (never-holding 3 2)) [domain/check domain/compile-domain]))))
-  (testing "what the budget does not cover is unknown, by name"
-    (let [checked (domain/check (never-holding 3 1))]
-      (is (= [:flag/law0] (:vacuous-premises checked)))
-      (is (= {:flag/law1 {:reason :budget :limit 100000}
-              :flag/law2 {:reason :budget :limit 100000}}
-             (:unknown-premises checked)))))
-  (testing "a large premise does not starve a small one, whatever their names"
-    (let [spec (assoc-in (never-holding 2 1) [:laws :flag/z]
-                         {:kind :relation :params {:x :flag/x} :when [:< [:var :x] 0] :assert true})]
-      (is (= [:flag/z] (:vacuous-premises (domain/check spec)))
-          "10 valuations are asked before 100000"))))
+(deftest an-unrelated-large-law-does-not-change-a-stamp
+  (let [both (never-holding 2 1)
+        alone (update both :laws dissoc :flag/law0)
+        entry #(get-in (bundle-of domain/compile-domain %
+                                  {:tests {:flag/law1 {:seeds [1] :trials 1}}})
+                       [:laws :flag/law1 :status])]
+    (is (= [:unproven :unproven] (mapv entry [alone both])))))
+
+(deftest each-distinct-premise-spends-at-most-its-own-budget
+  (let [spec (never-holding 2 2)]
+    (is (= [200000 200000]
+           (mapv #(evaluations % spec) [domain/check domain/compile-domain])))
+    (is (= [:flag/law0 :flag/law1] (:vacuous-premises (domain/check spec))))
+    (with-redefs [premise/valuation-budget 3]
+      (is (= 6 (evaluations domain/check spec)))
+      (is (= #{:flag/law0 :flag/law1} (set (keys (:unknown-premises (domain/check spec)))))))))
+
+(deftest each-distinct-premise-is-probed-before-any-long-pass
+  (let [spec (never-holding 2 1)
+        premises (set (map :when (vals (:laws spec))))
+        seen (atom [])
+        compile expr/compile-predicate]
+    (with-redefs [premise/valuation-budget 10
+                  expr/compile-predicate
+                  (fn [expression]
+                    (let [predicate (compile expression)]
+                      (if (premises expression)
+                        (fn [env] (swap! seen conj expression) (predicate env))
+                        predicate)))]
+      (premise/report (domain/normalize spec)))
+    (is (= premises (set (take 8 @seen))))
+    (is (= #{10} (set (vals (frequencies @seen)))))))
+
+(deftest the-initial-state-can-witness-an-unbounded-premise
+  (let [n [:get [:var :state] :n]
+        spec {:domain/id :flag/v1
+              :types {:flag/state [:map {:closed true} [:n :int]]}
+              :laws {:flag/law {:kind :invariant :params {:state :flag/state}
+                                :when [:= n 7] :assert true}}
+              :machines {:flag/machine {:state :flag/state :initial {:n 7}
+                                        :invariants [:flag/law] :terminal true}}}]
+    (is (= {} (select-keys (premise/findings (premise/report (domain/normalize spec)))
+                           [:unknown-premises :vacuous-premises])))
+    (is (some? (get-in (premise/report (domain/normalize
+                                      (assoc-in spec [:machines :flag/machine :initial :n] 8)))
+                      [:unknown :flag/law])))))
+
+(deftest a-method-parameter-mismatch-is-not-vacuity
+  (let [spec (-> (flag-spec :typed-method by-input)
+                 (assoc-in [:types :flag/narrow] [:map {:closed true} [:flag [:= false]]])
+                 (assoc-in [:laws :flag/law :params :input] :flag/narrow))
+        checked (domain/check spec)]
+    (is (false? (:valid? checked)))
+    (is (some #(= {:reason :law-param-type-differs :role :input
+                   :expected :flag/state :declared :flag/narrow}
+                 (select-keys % [:reason :role :expected :declared]))
+              (:errors checked)))
+    (is (not (contains? checked :vacuous-premises)))))
 
 (deftest a-law-vacuous-on-one-machine-is-not-tested-there
   (let [spec (-> (flag-spec :invariant raised)
@@ -359,7 +401,7 @@
     (is (= [:unproven :tested]
            (map #(get-in bundle [:machines % :invariants :flag/law :status])
                 [:flag/machine :flag/other])))
-    (is (= :tested (get-in bundle [:laws :flag/law :status])))
+    (is (= :unproven (get-in bundle [:laws :flag/law :status])) "the weakest machine decides")
     (is (= [] (evidence/audit bundle)))))
 
 (deftest a-method-law-reads-its-first-argument-under-both-names
@@ -404,6 +446,80 @@
   (testing "the compile report names it"
     (is (= [:flag/law] (get-in (domain/compile-domain (flag-spec :free contradiction))
                                [:report :vacuous-premises])))))
+
+(deftest bundle-records-premise-findings-without-changing-the-verdict-api
+  (let [spec (-> (flag-spec :free contradiction)
+                 (assoc-in [:types :flag/n] :int)
+                 (assoc-in [:laws :flag/unknown]
+                           {:kind :relation :params {:n :flag/n}
+                            :when [:>= [:var :n] 0] :assert true :targets #{:sample}}))
+        bundle (bundle-of domain/compile-domain spec
+                          {:tests {:flag/unknown {:seeds [1] :trials 100}}})]
+    (is (= {:flag/law {:reason :vacuous-premise}} (:vacuous-premises bundle)))
+    (is (= (get-in (domain/check spec) [:unknown-premises :flag/unknown])
+           (get-in bundle [:unknown-premises :flag/unknown])))
+    (is (some? (get-in bundle [:unknown-premises :flag/unknown])))
+    (is (= :verified (evidence/run-verdict bundle)))))
+
+(deftest the-single-law-stamp-and-legacy-reader-keep-premise-uncertainty
+  (let [spec {:domain/id :flag/v1
+              :types {:flag/n :int}
+              :operations {:flag/op {:input :flag/n :output :flag/n :law :flag/law}}
+              :laws {:flag/law {:kind :relation :when [:>= [:var :input] 0]
+                                :assert [:= [:var :output] [:var :input]]}}}
+        declaration {:domain spec :operation :flag/op :expr [:var :input]}
+        normalized (machine/declaration-spec declaration)
+        bundle (bundle-of domain/compile-domain normalized
+                          {:tests {:flag/law {:seeds [1] :trials 1}}})
+        legacy (dissoc bundle :unknown-premises :vacuous-premises)
+        mark #(get-in (machine/proof-stamp declaration %) [:laws :flag/law :unknown-premise])]
+    (is (= {:reason :unbounded-integer} (mark bundle)))
+    (is (evidence/valid? legacy))
+    (is (= {:reason :not-judged} (mark legacy)))
+    (is (= {:verdict :replay-required :vacuous-premises :not-judged :unknown-premises :not-judged}
+           (evidence/run-verdict-report legacy)))))
+
+(deftest check-warns-of-each-premise-it-could-not-judge
+  (let [warnings #(filter (comp #{:unknown-premise} :reason) (:warnings (domain/check %)))]
+    (is (= [{:kind :law :subject [:law :flag/law :when] :reason :unknown-premise
+             :why {:reason :unbounded-string :field :note}}]
+           (warnings (unbounded (flag-spec :invariant raised)))))
+    (is (= [] (warnings (flag-spec :invariant raised))))
+    (is (= [] (warnings (flag-spec :invariant contradiction))) "vacuous is not unknown")))
+
+(deftest a-stored-proof-of-a-law-now-judged-vacuous-is-refused-with-its-spec
+  (doseq [role [:free :invariant]
+          :let [spec (flag-spec role contradiction)
+                artifact (domain/compile-domain spec)
+                stored (dissoc (with-redefs [premise/valuation-budget 1]
+                                 (bundle-of domain/compile-domain spec {}))
+                               :vacuous-premises :unknown-premises)]]
+    (testing (pr-str role)
+      (is (= #{:proven} (statuses stored)))
+      (is (evidence/valid? stored))
+      (is (= {:verdict :unsupported :vacuous-premises :not-judged :unknown-premises :not-judged}
+             (evidence/run-verdict-report (:domain artifact) stored)))
+      (is (= :unsupported (:reason (evidence/verify artifact agreeable stored)))))))
+
+(deftest the-prove-report-prints-both-findings-and-their-counts
+  (let [result {:module "flag" :verdict :verified
+                :vacuous-premises {:flag/empty {:reason :vacuous-premise}}
+                :unknown-premises {:flag/unknown {:reason :unbounded-integer}}}
+        text (with-out-str
+               (#'workspace/print-prove-result result)
+               (#'workspace/print-prove-verdict [result]))]
+    (is (str/includes? text "Empty law: :flag/empty {:reason :vacuous-premise}"))
+    (is (str/includes? text "Premise not judged: :flag/unknown {:reason :unbounded-integer}"))
+    (is (str/includes? text "1 laws are empty, 1 premises not judged")))
+  (testing "the closing line is silent only when both lists are there and empty"
+    (let [closing (fn [findings]
+                    (str/trim (with-out-str
+                                (#'workspace/print-prove-verdict
+                                 [{:module "flag" :verdict :verified :vacuous-premises findings
+                                   :unknown-premises findings}]))))]
+      (is (= "OK 1 module(s) verified" (closing {})))
+      (is (= "OK 1 module(s) verified; 1 module(s) without a premise record"
+             (closing :not-judged))))))
 
 (def ^:private gated (atom nil))
 (defn gated-spec "The spec the gate reads, named by symbol." [] @gated)

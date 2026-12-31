@@ -7,7 +7,7 @@ Two finite decision leaves are specified in
 | Decision | Complete input domain | Kernel certificates |
 |---|---|---:|
 | `stamp-below?` | reached and required ranks, each -1..3 (25 pairs) | 3 |
-| `bundle-currency` | bundle present, schema valid, spec hash equal (8 triples) | 5 |
+| `bundle-currency` | bundle present, schema valid, spec hash equal (8 triples) | 4 |
 
 The committed runtime namespace is
 `src/hive_domain/bootstrap/decisions.clj`. Both refinement stamp checks and
@@ -48,9 +48,10 @@ clojure -J-Xmx2g -J-Dhive.kg.backend=datascript -M:dev:test:test-kernel
 ```
 
 The kernel test checks each stored artifact against today's full theorem
-(name, binders and proposition), and requires eight distinct theorem names
-and artifact addresses. Compiling a tree checks its bundle and the rules
-certificate; it does **not** run the kernel. The kernel-enabled gate must
+(name, binders and proposition), and requires seven distinct theorem names
+and artifact addresses. Compiling a tree checks the rules certificate and that
+each certificate of its bundle states what the tree and its `:vars` give; it does
+**not** run the kernel. The kernel-enabled gate must
 pass before accepting regenerated output. A source edit to the committed
 output alone is caught by that gate, not by an ordinary consumer require.
 
@@ -70,7 +71,7 @@ only the finite leaf inputs listed above. In particular:
   certificate, the finite encoding, and the term-to-Clojure/JVM lowering
   remain trusted. Exhaustive equivalence is a test of the lowering, not a
   kernel proof of Clojure.
-- All eight certificates were checked again with the verifier that follows the
+- All seven certificates were checked again with the verifier that follows the
   closure of the axioms. `tools/artifact-verdict` was assessed last and left
   unchanged: its ordered
   I/O, exception handling, declaration searches, string prefixes, kernel

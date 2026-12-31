@@ -23,9 +23,7 @@
 #   examples-outbound-test, examples-todo-live-test, examples-todo-test,
 #   checker-ansatz-live-test, examples-caixa-live-test, domain-index-test,
 #   examples-parcela-live-test.
-# Not run against the kernel in CI:
-#   evidence-prove-live-test   needs :recife-test as well (TLC), skips its
-#                              recife half otherwise
+# evidence-prove-live-test needs TLC as well: scripts/tlc-tests.sh runs it.
 set -euo pipefail
 
 namespaces=(
@@ -33,8 +31,14 @@ namespaces=(
   hive-domain.tools-test
   hive-domain.proof-ansatz-live-test
   hive-domain.evidence-live-test
+  hive-domain.liveness-test
+  hive-domain.liveness-ownership-test
+  hive-domain.liveness-graph-test
+  hive-domain.liveness-refusal-test
   hive-domain.bootstrap-test
   hive-domain.refine-lower-test
+  hive-domain.refine-proven-live-test
+  hive-domain.refine-field-test
   hive-domain.rule-premises-snapshot-test
   hive-domain.lower-inductive-live-test
   hive-domain.lowering-agreement-live-test
@@ -48,6 +52,10 @@ namespaces=(
   hive-domain.own-registry-test
   hive-domain.compat-ansatz-live-test
   hive-domain.law-role-live-test
+  hive-domain.bool-term-test
+  hive-domain.enum-coverage-live-test
+  hive-domain.stage-test
+  hive-domain.examples-todo-n-test
 )
 
 args=()

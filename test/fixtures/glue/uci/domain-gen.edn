@@ -6,7 +6,7 @@
  :tooling? false
  :glue
  {:machine :uci/engine
-  :spec-hash "sha256:2cea8f4e76de00beca9111713d299ed7da36f40e5714989a7627af73aa91d04d"
+  :spec-hash "sha256:2f6e5e5d0c1e5d1426554159f61c070219e966fa878561875ee1f1d72451217f"
   :bindings
   [{:transition :uci/launch       :direction :command     :effect :engine/start}
    {:transition :uci/ready        :direction :observation :effect :pure}

@@ -10,6 +10,9 @@ enum Phase {
   PHASE_SEARCHING = 3;
   PHASE_STOPPING = 4;
   PHASE_QUIT = 5;
+  // The transport or a release failed: an engine may still exist, so Launch is
+  // not enabled until Crash has released it.
+  PHASE_FAILED = 6;
 }
 message EngineState {
   Phase phase = 1;
@@ -45,13 +48,14 @@ service Engine {
     option (hive.domain.v1.updates) = "{:phase :idle}";
   }
   rpc Crash(NoInput) returns (EngineState) {
-    option (hive.domain.v1.guard) = "[:in [:get [:var :state] :phase] #{:handshake :idle :searching :stopping}]";
+    option (hive.domain.v1.guard) = "[:in [:get [:var :state] :phase] #{:handshake :idle :searching :stopping :failed}]";
     option (hive.domain.v1.updates) = "{:phase :down :positioned false}";
   }
-  // Pure failure outcome, including a failed Launch that never left Down.
+  // The failure route of every effect. Failed is not Down: a failed release
+  // must not look like a successful one.
   rpc TransportFailed(NoInput) returns (EngineState) {
     option (hive.domain.v1.guard) = "[:not [:= [:get [:var :state] :phase] :quit]]";
-    option (hive.domain.v1.updates) = "{:phase :down :positioned false}";
+    option (hive.domain.v1.updates) = "{:phase :failed :positioned false}";
   }
   rpc Quit(NoInput) returns (EngineState) {
     option (hive.domain.v1.guard) = "[:in [:get [:var :state] :phase] #{:handshake :idle}]";

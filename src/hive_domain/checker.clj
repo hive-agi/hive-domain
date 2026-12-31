@@ -23,7 +23,8 @@
      :machine-id  one machine of that artifact (:ansatz defaults to every
                   obligation, :tlc requires it)
      :properties  the ids to check: obligation ids for :ansatz, law ids for
-                  :tlc; absent, every id the checker has is checked
+                  :tlc; absent, every id the checker has is checked, and an
+                  id it does not have is `:not-proven`
      plus the checker's own options (`:ports`, `:store`, `:class-dir`)
 
    VERDICT (one shape for every checker):

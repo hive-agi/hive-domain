@@ -37,10 +37,11 @@
    :deno (host/program! :js/core "deno")
    :bun (host/program-path "bun")})
 
-(defn- run-in!
-  "Run `argv` in `dir`, deno's cache kept inside it and bun's switched off."
-  [dir context argv]
-  (host/run-program! :js/core
+(defn run-in!
+  "Run `argv` in `dir` for the emitter `emitter-id`, deno's cache kept inside it
+   and bun's switched off."
+  [emitter-id dir context argv]
+  (host/run-program! emitter-id
                      (into ["env" (str "DENO_DIR=" (io/file dir "deno")) "DENO_NO_UPDATE_CHECK=1"
                             "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0" "DO_NOT_TRACK=1" "NO_COLOR=1"]
                            argv)
@@ -52,7 +53,7 @@
 (defn- replay!
   "The host and version that answered `total` rows for the `form`, or a refusal."
   [dir total [host form argv]]
-  (let [{:keys [exit out] :as answer} (run-in! dir {:form form :host host :step :replay} argv)
+  (let [{:keys [exit out] :as answer} (run-in! :js/core dir {:form form :host host :step :replay} argv)
         [_ replayed version] (re-matches #"replayed (\d+) (\S+ \S+)" (str/trim out))]
     (if (and (zero? exit) (= (str total) replayed))
       version
@@ -76,7 +77,7 @@
 
 (defn- check-types! [dir deno]
   (let [{:keys [exit] :as answer}
-        (run-in! dir {:step :types}
+        (run-in! :js/core dir {:step :types}
                  [deno "check" "--no-remote" "--check-js" "core.ts" "core.js"])]
     (when-not (zero? exit)
       (refused! {:step :types :lines (host/output-lines answer)}))))
@@ -92,11 +93,12 @@
   "Replay `texts`, `{:js text :ts text}`, against the `plan` they were written
    from, the `export` of its machine and what the model `compiled` answers beside
    it, and check their types. Answers `{:hosts {:js \"node ..\" :ts \"deno ..\" :bun
-   \"bun ..\"} :types :checked :cases n :drawn n :exits n :checks n}`, `:checks` for
-   each form, or throws a refusal. `:bun` ran both forms, and is `:absent` where
-   there is none. `:drawn` counts the steps asked from outside the check scope,
-   `:exits` those out of the state type: at 0 the check of the next state was never
-   seen to refuse."
+   \"bun ..\"} :types :checked :cases n :drawn n :exits n :checks n :capped? bool}`,
+   `:checks` for each form, or throws a refusal. `:bun` ran both forms, and is
+   `:absent` where there is none. `:drawn` counts the steps asked from outside the
+   check scope, `:exits` those out of the state type: at 0 the check of the next
+   state was never seen to refuse. `:capped?` is true when the near cases reached
+   `hive-domain.emit.web.probe/near-cases-limit` and the search stopped there."
   [texts compiled plan export]
   (let [programs (hosts!)
         evidence (evidence/evidence compiled plan export)
@@ -109,4 +111,4 @@
           {:hosts {:js (:node versions) :ts (:deno versions) :bun (:bun versions :absent)}
            :types :checked :cases (count (:cases export))
            :drawn (count (:cases evidence)) :exits (count (:exits evidence))
-           :checks total})))))
+           :checks total :capped? (:capped? evidence)})))))

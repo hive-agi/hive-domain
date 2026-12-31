@@ -1,7 +1,7 @@
 (ns hive-domain.readme-test
-  "Keeps the texts for new readers true. In README.md, in doc/tutorial.md and in
-   the README files under examples/ an HTML comment right before a code block says
-   where the block comes from:
+  "Keeps the texts for new readers true. In README.md, in doc/tutorial.md, in
+   doc/first-use.md and in the README files under examples/ an HTML comment right
+   before a code block says where the block comes from:
 
      <!-- source: FILE -->        the block is a part of FILE, word for word
      <!-- output: NAMESPACE -->   the block is what `NAMESPACE/-main` prints
@@ -23,7 +23,8 @@
 
 (def documents
   "The texts this test reads."
-  ["README.md" "doc/tutorial.md" "examples/README.md" "examples/box-office/README.md"])
+  ["README.md" "doc/tutorial.md" "doc/first-use.md" "examples/README.md"
+   "examples/box-office/README.md"])
 
 (def ^:private marked-block
   #"(?m)^<!-- (source|part of output|output of|output|program|prove|emit):? ([^\n]+?) -->\n```\w*\n((?s:.*?))^```$")

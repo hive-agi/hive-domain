@@ -78,7 +78,7 @@
 
 (def ^:private TransitionFacts
   "What the finite-domain checks read about one well-shaped transition."
-  [:map
+  [:map {:closed true}
    [:transition :map]
    [:types :map]
    [:machine [:maybe :map]]
@@ -125,30 +125,55 @@
   [kind role]
   (fn [{:keys [transition]}] {:kind kind role (get transition role)}))
 
+(defn- machine-has-state?
+  "The machine is declared and has the transition's state type."
+  [{:keys [machine transition]}]
+  (boolean (and machine (= (:state transition) (:state machine)))))
+
+(defn- machine-state-error [{:keys [machine-id]}]
+  {:kind :machine-state-mismatch :machine machine-id})
+
+(defn- domains-distinct?
+  "No input and no state is listed twice."
+  [{:keys [transition]}]
+  (every? #(= (count %) (count (set %)))
+          ((juxt :input-domain :state-domain) transition)))
+
+(defn- updates-cover-fields?
+  "The transition updates each state field and no other."
+  [{:keys [state-fields transition]}]
+  (= state-fields (set (keys (:updates transition)))))
+
+(defn- initial-in-domain?
+  "The machine's initial state is one of the transition's states."
+  [{:keys [machine transition]}]
+  (boolean (and machine (some #(= (:initial machine) %)
+                              (:state-domain transition)))))
+
 (def ^:private transition-checks
-  "The finite-domain checks, in report order. Each pairs the fact that must
-   hold with the error reported when it does not."
-  [{:holds? (declared-type? :input) :error (role-error :missing-input-type :input)}
-   {:holds? (declared-type? :state) :error (role-error :missing-state-type :state)}
-   {:holds? (fn [{:keys [machine transition]}]
-              (boolean (and machine (= (:state transition) (:state machine)))))
-    :error (fn [{:keys [machine-id]}] {:kind :machine-state-mismatch :machine machine-id})}
-   {:holds? :input-valid? :error (role-error :input-domain-outside-type :input)}
-   {:holds? :state-values-valid? :error (role-error :state-domain-outside-type :state)}
-   {:holds? (fn [{:keys [transition]}]
-              (every? #(= (count %) (count (set %)))
-                      ((juxt :input-domain :state-domain) transition)))
-    :error (constantly {:kind :invalid-finite-domain})}
-   {:holds? :expressions-valid? :error (constantly {:kind :invalid-transition-expression})}
-   {:holds? (fn [{:keys [state-fields transition]}]
-              (= state-fields (set (keys (:updates transition)))))
-    :error (constantly {:kind :updates-must-cover-state-fields})}
-   {:holds? :states-valid? :error (constantly {:kind :state-domain-must-be-closed-maps})}
-   {:holds? (fn [{:keys [machine transition]}]
-              (boolean (and machine (some #(= (:initial machine) %)
-                                          (:state-domain transition)))))
-    :error (constantly {:kind :initial-state-outside-domain})}
-   {:holds? :enabled-total?
+  "The finite-domain checks, in report order: `:holds?` is asked of the
+   TransitionFacts, and `:error` answers the error when it does not hold."
+  [{:id :input-type-declared
+    :holds? (declared-type? :input) :error (role-error :missing-input-type :input)}
+   {:id :state-type-declared
+    :holds? (declared-type? :state) :error (role-error :missing-state-type :state)}
+   {:id :machine-has-the-state :holds? machine-has-state? :error machine-state-error}
+   {:id :inputs-in-type
+    :holds? :input-valid? :error (role-error :input-domain-outside-type :input)}
+   {:id :states-in-type
+    :holds? :state-values-valid? :error (role-error :state-domain-outside-type :state)}
+   {:id :domains-distinct
+    :holds? domains-distinct? :error (constantly {:kind :invalid-finite-domain})}
+   {:id :expressions-valid
+    :holds? :expressions-valid? :error (constantly {:kind :invalid-transition-expression})}
+   {:id :updates-cover-the-fields
+    :holds? updates-cover-fields? :error (constantly {:kind :updates-must-cover-state-fields})}
+   {:id :states-share-their-fields
+    :holds? :states-valid? :error (constantly {:kind :state-domain-must-be-closed-maps})}
+   {:id :initial-in-domain
+    :holds? initial-in-domain? :error (constantly {:kind :initial-state-outside-domain})}
+   {:id :steps-stay-in-domain
+    :holds? :enabled-total?
     :error (constantly {:kind :enabled-transition-leaves-finite-state-domain})}])
 
 (defn- transition-errors
@@ -231,11 +256,13 @@
 
 (def ^:private ArtifactContext
   "What reading one artifact checks: its version, provenance and machine, the
-   machine id the provenance names, and the domain it is read against."
-  [:map
+   machine id the provenance names, and the domain it is read against. Version,
+   provenance and machine id may be anything: `artifact-checks` refuses a wrong
+   one by name."
+  [:map {:closed true}
    [:version any?]
    [:provenance any?]
-   [:machine any?]
+   [:machine [:maybe :map]]
    [:machine-id any?]
    [:domain :map]])
 
@@ -270,38 +297,59 @@
   (first (remove #(contains? (:laws domain) %)
                  (concat (:invariants machine) (:liveness machine)))))
 
+(defn- version-supported? [{:keys [version]}]
+  (= "hive-domain.transition/v1" version))
+
+(defn- version-error [{:keys [version]}]
+  ["Unsupported transition artifact version"
+   {:error :hive-domain/unsupported-model-version :version version}])
+
+(defn- provenance-error [{:keys [provenance machine-id]}]
+  ["Transition artifact provenance does not match domain machine"
+   {:error :hive-domain/artifact-provenance-mismatch
+    :provenance provenance :machine-id machine-id}])
+
+(defn- machine-shaped? [{:keys [machine]}]
+  (m/validate schema/MachineDef machine))
+
+(defn- machine-shape-error [{:keys [machine]}]
+  ["Invalid machine in transition artifact"
+   {:error :hive-domain/invalid-transition-artifact
+    :explanation (m/explain schema/MachineDef machine)}])
+
+(defn- initial-in-type?
+  "The machine's initial state conforms to its declared state type."
+  [{:keys [machine domain]}]
+  (valid-ref? (type-registry domain) (:state machine) (:initial machine)))
+
+(defn- initial-state-error [{:keys [machine machine-id]}]
+  ["Transition artifact initial state is outside its declared type"
+   {:error :hive-domain/invalid-artifact-initial-state
+    :machine machine-id :initial (:initial machine)}])
+
+(defn- laws-declared? [ctx]
+  (nil? (undeclared-law ctx)))
+
+(defn- law-error [{:keys [machine-id] :as ctx}]
+  ["Transition artifact refers to an undeclared law"
+   {:error :hive-domain/artifact-law-missing
+    :machine machine-id :law (undeclared-law ctx)}])
+
 (def ^:private artifact-checks
-  "The artifact checks, in order. Each answers nil when the artifact passes,
-   else the message and ex-data of the refusal."
-  [(fn [{:keys [version]}]
-     (when-not (= "hive-domain.transition/v1" version)
-       ["Unsupported transition artifact version"
-        {:error :hive-domain/unsupported-model-version :version version}]))
-   (fn [{:keys [provenance machine-id] :as ctx}]
-     (when-not (provenance-matches? ctx)
-       ["Transition artifact provenance does not match domain machine"
-        {:error :hive-domain/artifact-provenance-mismatch
-         :provenance provenance :machine-id machine-id}]))
-   (fn [{:keys [machine]}]
-     (when-not (m/validate schema/MachineDef machine)
-       ["Invalid machine in transition artifact"
-        {:error :hive-domain/invalid-transition-artifact
-         :explanation (m/explain schema/MachineDef machine)}]))
-   (fn [{:keys [machine machine-id domain]}]
-     (when-not (valid-ref? (type-registry domain) (:state machine) (:initial machine))
-       ["Transition artifact initial state is outside its declared type"
-        {:error :hive-domain/invalid-artifact-initial-state
-         :machine machine-id :initial (:initial machine)}]))
-   (fn [{:keys [machine-id] :as ctx}]
-     (when-let [law-id (undeclared-law ctx)]
-       ["Transition artifact refers to an undeclared law"
-        {:error :hive-domain/artifact-law-missing
-         :machine machine-id :law law-id}]))])
+  "The artifact checks, in order: `:holds?` is asked of the ArtifactContext, and
+   `:error` answers the message and ex-data of the refusal when it does not
+   hold. A check may rely on the ones before it."
+  [{:id :version-supported :holds? version-supported? :error version-error}
+   {:id :provenance-matches :holds? provenance-matches? :error provenance-error}
+   {:id :machine-shaped :holds? machine-shaped? :error machine-shape-error}
+   {:id :initial-in-type :holds? initial-in-type? :error initial-state-error}
+   {:id :laws-declared :holds? laws-declared? :error law-error}])
 
 (defn- artifact-refusal
   "The first failing artifact check's [message data], or nil when all pass."
   [ctx]
-  (some #(% ctx) artifact-checks))
+  (some (fn [{:keys [holds? error]}] (when-not (holds? ctx) (error ctx)))
+        artifact-checks))
 
 (m/=> artifact-refusal [:=> [:cat ArtifactContext] [:maybe [:tuple :string :map]]])
 

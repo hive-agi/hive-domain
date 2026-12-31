@@ -111,7 +111,10 @@
         (is (= [[subject :law-parameter-ambiguous unplaced]] (refused spec)) (pr-str params))
         (is (= :law-parameter-ambiguous (certified spec)) "a reader no check ran before"))
       (doseq [params [{:state :f/state :input :f/state} {:input :f/state} {:state :f/state} {}]]
-        (is (= [] (refused (step :f/state params :input))) (pr-str params))
+        (is (= [[[:f/m :law :f/law :checked-on] :step-violates-law nil]]
+               (refused (step :f/state params :input)))
+            (pr-str params))
+        (is (= [] (refused (step :f/state params :state))) (pr-str params))
         (is (= :f/law (certified (step :f/state params :input))) (pr-str params))
         (is (= :certified (certified (step :f/state params :state))) (pr-str params))))
     (testing "two types: each may have one parameter of any name"
@@ -350,7 +353,9 @@
     (testing "one type for both: accepted, and the law is what it is"
       (is (= [] (refused (dissoc (steps :f/state :f/state {}) :laws))))
       (doseq [params [{} {:state :f/state} {:s :f/state}]]
-        (is (= [] (refused (steps :f/state :f/state params))))
+        (is (= [{:subject [:f/m :law :f/law :checked-on] :reason :step-violates-law
+                 :law :f/law :transition :f/inc}]
+               (refused (steps :f/state :f/state params))))
         (is (= :f/law (certified (steps :f/state :f/state params))))))))
 
 (deftest a-transition-of-an-unknown-state-type-is-refused

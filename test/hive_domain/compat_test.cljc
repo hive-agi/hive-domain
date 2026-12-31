@@ -21,19 +21,38 @@
 
 (defn- v [x] [:var x])
 
+(def int-types "The type table of the integer contracts here."
+  {:compat/int {:schema :int}})
+
+(defn- unmet
+  "The obligations of a bounded `report` this domain does not bear out, in order."
+  [report]
+  (filterv #(not= :checked (get-in report [:results % :status])) (:open report)))
+
+(defn- holds-on?
+  "True when no value of `domain` speaks against the pair. A bounded check is
+   never a proof, so the pair must not be called compatible for it."
+  ([domain required provided] (holds-on? domain required provided nil))
+  ([domain required provided param-map]
+   (let [report (compat/check-compatibility {:model domain} required provided param-map)]
+     (is (false? (:compatible? report)))
+     (is (= 2 (count (:open report))))
+     (is (= :model (:checked report)))
+     (empty? (unmet report)))))
+
 ;; ------------------------------------------------------------------ shapes
 
 (def caller
   "A caller that requires x >= 0 and, of its result, only r >= 0."
   {:name :caller
-   :params {:x :compat/int}
+   :types int-types :params {:x :compat/int}
    :pre [:>= (v :x) 0]
    :post [:>= (v :result) 0]})
 
 (def provider
   "Honours the caller: accepts x >= 0, and promises r >= 0 and a little more."
   {:name :provider
-   :params {:x :compat/int}
+   :types int-types :params {:x :compat/int}
    :pre [:>= (v :x) 0]
    :post [:and [:>= (v :result) 0] [:< (v :result) 100]]})
 
@@ -61,18 +80,24 @@
 
 (deftest a-compatible-provider-discharges-cleanly
   (testing "on the bounded domain"
-    (let [{:keys [compatible? open counterexamples] :as report}
+    (let [{:keys [compatible? open counterexamples checked] :as report}
           (compat/check-compatibility {:model small} caller provider)]
-      (is (true? compatible?))
-      (is (empty? open))
+      (is (false? compatible?) "a bounded domain is no proof")
+      (is (= :model checked))
+      (is (= 2 (count open)))
+      (is (not (contains? report :lowerable?)))
       (is (empty? counterexamples))
-      (is (= [:proven :proven]
+      (is (= [:checked :checked]
              (map #(get-in report [:results % :status]) (sort (keys (:results report)))))
-          "each half is proven, keyed by its own obligation id")
-      (is (true? (compat/compatible? {:model small} caller provider)))))
+          "each half is checked, keyed by its own obligation id")
+      (is (true? (holds-on? small caller provider)))))
   (testing "through the lowering"
     (let [report (compat/check-compatibility {:lower true} caller provider)]
-      (is (true? (:compatible? report)))
+      (is (false? (:compatible? report)) "lowering proves nothing")
+      (is (true? (:lowerable? report)))
+      (is (= :lower (:checked report)))
+      (is (= 2 (count (:open report))))
+      (is (false? (compat/compatible? {:lower true} caller provider)))
       (is (= [:lowered :lowered]
              (map #(get-in report [:results % :status]) (sort (keys (:results report))))))))
   #?(:clj
@@ -83,6 +108,8 @@
                       :verify (constantly true)}
              report (compat/check-compatibility backend caller provider)]
          (is (true? (:compatible? report)))
+         (is (= :proof (:checked report)))
+         (is (empty? (:open report)))
          (is (= [:proven :proven]
                 (map #(get-in report [:results % :status]) (sort (keys (:results report))))))))))
 
@@ -92,16 +119,16 @@
         report (compat/check-compatibility {:model small} caller greedy)]
     (testing "the pre obligation is open, with the state that breaks it"
       (is (false? (:compatible? report)))
-      (is (= [pre-id] (:open report)))
+      (is (= [pre-id] (unmet report)))
       (is (= {:x 0} (get-in report [:counterexamples pre-id])))
       (is (= :refuted (get-in report [:results pre-id :status]))))
     (testing "and the post half is untouched"
-      (is (= :proven (get-in report [:results post-id :status]))))
+      (is (= :checked (get-in report [:results post-id :status]))))
     (testing "the failing obligation is named by role and by side"
       (is (= :pre (get-in report [:obligations pre-id :role])))
       (is (= :greedy (get-in report [:obligations pre-id :provided]))))
     (testing "compatible? is false"
-      (is (false? (compat/compatible? {:model small} caller greedy))))))
+      (is (false? (holds-on? small caller greedy))))))
 
 (deftest a-provider-that-weakens-its-postcondition-is-refuted
   (let [vague (assoc provider :name :vague :post [:>= (v :result) -1])
@@ -109,17 +136,17 @@
         report (compat/check-compatibility {:model small} caller vague)]
     (testing "the post obligation is open, with the state that breaks it"
       (is (false? (:compatible? report)))
-      (is (= [post-id] (:open report)))
+      (is (= [post-id] (unmet report)))
       (is (= {:result -1} (get-in report [:counterexamples post-id])))
       (is (= :refuted (get-in report [:results post-id :status]))))
     (testing "the pre half still holds"
-      (is (= :proven (get-in report [:results pre-id :status]))))
+      (is (= :checked (get-in report [:results pre-id :status]))))
     (testing "and the failing obligation says which side is at fault"
       (is (= :post (get-in report [:obligations post-id :role])))
       (is (= :vague (get-in report [:obligations post-id :provided]))))))
 
 (deftest both-halves-can-be-wrong-at-once
-  (let [bad {:name :bad :params {:x :compat/int} :pre [:>= (v :x) 2] :post true}
+  (let [bad {:name :bad :types int-types :params {:x :compat/int} :pre [:>= (v :x) 2] :post true}
         report (compat/check-compatibility {:model small} caller bad)]
     (is (false? (:compatible? report)))
     (is (= 2 (count (:open report))))
@@ -130,27 +157,27 @@
 
 (deftest a-stronger-postcondition-is-still-compatible
   (testing "a provider may promise more than the caller needs"
-    (let [strict {:name :strict :params {:x :compat/int} :pre [:>= (v :x) 0]
+    (let [strict {:name :strict :types int-types :params {:x :compat/int} :pre [:>= (v :x) 0]
                   :post [:= (v :result) 7]}]
-      (is (true? (compat/compatible? {:model small} caller strict))))))
+      (is (true? (holds-on? small caller strict))))))
 
 (deftest a-weaker-precondition-is-still-compatible
   (testing "a provider may accept more than the caller can make"
-    (let [liberal {:name :liberal :params {:x :compat/int} :pre true
+    (let [liberal {:name :liberal :types int-types :params {:x :compat/int} :pre true
                    :post [:>= (v :result) 0]}]
-      (is (true? (compat/compatible? {:model small} caller liberal))))))
+      (is (true? (holds-on? small caller liberal))))))
 
 ;; --------------------------------------------------------- name mapping
 
 (def keyed-caller
   "The caller names its parameter `a` and its result `out`."
-  {:name :caller-keyed :params {:a :compat/int}
+  {:name :caller-keyed :types int-types :params {:a :compat/int}
    :pre [:>= (v :a) 0]
    :post [:>= (v :out) 0]})
 
 (def keyed-provider
   "The provider names the same two `b` and `:result`."
-  {:name :provider-keyed :params {:b :compat/int}
+  {:name :provider-keyed :types int-types :params {:b :compat/int}
    :pre [:>= (v :b) 0]
    :post [:and [:>= (v :result) 0] [:< (v :result) 100]]})
 
@@ -160,7 +187,7 @@
                                 keyed-caller keyed-provider))
           report (compat/check-compatibility {:model small} keyed-caller keyed-provider)]
       (is (false? (:compatible? report)))
-      (is (= [pre-id] (:open report)) "a is free on the left, unconstrained on the right")
+      (is (= [pre-id] (unmet report)) "a is free on the left, unconstrained on the right")
       (is (= [:a] (:unmapped report))
           "a has no partner; out is recognised as the result and needs none")))
   (testing "mapped, the requirement is renamed onto the provider's name"
@@ -173,11 +200,11 @@
           "the result is canonicalised on both sides with no mapping at all"))
     (let [report (compat/check-compatibility {:model small}
                                               keyed-caller keyed-provider {:a :b})]
-      (is (true? (:compatible? report)))
+      (is (empty? (unmet report)))
       (is (empty? (:unmapped report)))))
   (testing "the required contract may carry the mapping itself"
     (let [carried (assoc keyed-caller :param-map {:a :b})]
-      (is (true? (compat/compatible? {:model small} carried keyed-provider)))
+      (is (true? (holds-on? small carried keyed-provider)))
       (is (empty? (:unmapped (compat/check-compatibility {:model small}
                                                           carried keyed-provider))))))
   (testing "and a mapped provider that strengthens is still caught"
@@ -207,7 +234,7 @@
   ;; The regression: {:a :b} where the provider neither declares nor reads :b
   ;; renames the required demand onto a name nothing constrains, so the
   ;; implication holds for free and the whole check used to answer :proven.
-  (let [provider* {:name :provider-unbound :params {:x :compat/int}
+  (let [provider* {:name :provider-unbound :types int-types :params {:x :compat/int}
                    :pre [:>= (v :x) 0] :post [:>= (v :result) 0]}
         report (compat/check-compatibility {:model small} keyed-caller provider* {:a :b})
         [pre-id _] (map :law (compat/compatibility-obligations keyed-caller provider* {:a :b}))]
@@ -216,7 +243,7 @@
       (is (= [:a] (compat/unmapped keyed-caller provider* {:a :b}))))
     (testing "and the obligation reading it is unsupported, never :proven"
       (is (false? (:compatible? report)))
-      (is (= [pre-id] (:open report)))
+      (is (= [pre-id] (unmet report)))
       (is (= :unsupported (get-in report [:results pre-id :status])))
       (is (= :unbound-variable (get-in report [:results pre-id :reason])))
       (is (= {:reason :unbound-variable :variable :b}
@@ -231,10 +258,10 @@
       (let [reading (assoc provider* :pre [:>= (v :b) 0])]
         (is (empty? (compat/unmapped keyed-caller reading {:a :b})))
         (testing "but it takes x, which the caller never gives, and not b"
-          (is (false? (compat/compatible? {:model small} keyed-caller reading {:a :b}))))
+          (is (false? (holds-on? small keyed-caller reading {:a :b}))))
         (testing "and once it declares b instead, the check discharges"
-          (is (true? (compat/compatible? {:model small} keyed-caller
-                                         (assoc reading :params {:b :compat/int}) {:a :b}))))))))
+          (is (true? (holds-on? small keyed-caller (assoc reading :params {:b :compat/int})
+                                {:a :b}))))))))
 
 (deftest a-vector-params-binder-is-typed-never-nil
   (testing "a side declaring names alone binds them untyped, with no bound"
@@ -245,7 +272,7 @@
       (is (every? #(m/validate compat/Obligation %) [pre post])
           "a nil binder fails :qualified-keyword; untyped passes it")
       (is (= {} (:bounds pre)) "untyped names no schema, so it places no bound")
-      (is (true? (compat/compatible? {:model small} names names)))))
+      (is (true? (holds-on? small names names)))))
   (testing "the refine layer's vector params still round-trip"
     (let [op {:params [:n] :pre [:>= (v :n) 0] :post [:= (v :refine/ret) (v :n)]
               :frame #{} :result (v :n)}]
@@ -273,24 +300,24 @@
 
 (deftest a-missing-side-assertion-is-true
   (testing "no :pre reads as `true`, so the caller demands nothing of the input"
-    (let [nothing {:name :nothing :params {:x :compat/int}}
-          lax {:name :lax :params {:x :compat/int} :post true}]
+    (let [nothing {:name :nothing :types int-types :params {:x :compat/int}}
+          lax {:name :lax :types int-types :params {:x :compat/int} :post true}]
       (is (= [:implies true true]
              (:expression (first (compat/compatibility-obligations nothing lax)))))
-      (is (true? (compat/compatible? {:model small} nothing lax)))))
+      (is (true? (holds-on? small nothing lax)))))
   (testing "and no :post promises `true`, so only a caller wanting nothing is met"
-    (let [bare {:name :bare :params {:x :compat/int} :pre [:>= (v :x) 0]}
-          wants-nothing {:name :wants-nothing :params {:x :compat/int}
+    (let [bare {:name :bare :types int-types :params {:x :compat/int} :pre [:>= (v :x) 0]}
+          wants-nothing {:name :wants-nothing :types int-types :params {:x :compat/int}
                          :pre [:>= (v :x) 0]}
           report (compat/check-compatibility {:model small} caller bare)]
       (is (= [:implies true true]
              (:expression (second (compat/compatibility-obligations wants-nothing bare)))))
-      (is (true? (compat/compatible? {:model small} wants-nothing bare)))
+      (is (true? (holds-on? small wants-nothing bare)))
       (testing "a caller that needs something of the result is refuted"
         (is (= [:implies true [:>= (v :result) 0]]
                (:expression (second (compat/compatibility-obligations caller bare)))))
         (is (false? (:compatible? report)))
-        (is (= :post (get-in report [:obligations (first (:open report)) :role])))))))
+        (is (= [:post] (map #(get-in report [:obligations % :role]) (unmet report))))))))
 
 (deftest an-expression-outside-the-subset-is-unsupported-not-approximated
   (let [nonlinear (assoc provider :name :nonlinear
@@ -303,7 +330,9 @@
     (testing "and it is never counted as discharged"
       (let [report (compat/check-compatibility {:lower true} caller nonlinear)]
         (is (false? (:compatible? report)))
-        (is (= [(:law post)] (:open report)))))))
+        (is (false? (:lowerable? report)))
+        (is (= [:lowered :unsupported]
+               (map #(get-in report [:results (:law %) :status]) [pre post])))))))
 
 (deftest the-model-backend-does-not-prove-an-unsupported-lowering
   ;; The regression: enumeration found no failing state, so the whole check
@@ -317,15 +346,15 @@
       (is (= :unsupported (:status (first (compat/compatibility-obligations
                                            caller nonlinear-pre)))))
       (is (false? (:compatible? report)))
-      (is (= [pre-id] (:open report)))
+      (is (= [pre-id] (unmet report)))
       (is (= :unsupported (get-in report [:results pre-id :status])))
       (is (= :nonlinear-product (get-in report [:results pre-id :reason]))
           "the result carries the precise cause, not just the bucket")
       (is (= {:reason :nonlinear-product :operator :*}
              (get-in report [:results pre-id :refusal])))
-      (is (false? (compat/compatible? {:model small} caller nonlinear-pre))))
+      (is (false? (holds-on? small caller nonlinear-pre))))
     (testing "the supported half is still discharged on its own"
-      (is (= :proven (get-in report [:results post-id :status]))))
+      (is (= :checked (get-in report [:results post-id :status]))))
     (testing "a breaking state is kept as a counterexample beside the unsupported status"
       (let [wrong (assoc nonlinear-pre :pre [:< [:* (v :x) (v :x)] -1])
             [p _] (map :law (compat/compatibility-obligations caller wrong))
@@ -338,7 +367,7 @@
   ;; A statement that already refused the law keeps its precise cause whatever
   ;; the backend. The proof path used to flatten `:unbound-variable` into a
   ;; lowering refusal, which is the bucket under another name.
-  (let [unbound {:name :provider-unbound :params {:x :compat/int}
+  (let [unbound {:name :provider-unbound :types int-types :params {:x :compat/int}
                  :pre [:>= (v :x) 0] :post [:>= (v :result) 0]}
         [pre-id _] (map :law (compat/compatibility-obligations
                               keyed-caller unbound {:a :b}))]
@@ -405,14 +434,14 @@
     (testing (str id ": " why)
       (let [report (enumerated pair)]
         (is (false? (:compatible? report)))
-        (is (seq (:open report)))
+        (is (seq (unmet report)))
         (is (every? #(m/validate compat/Obligation %) (vals (:obligations report))))))))
 
 (deftest a-compatible-pair-stays-compatible
   (doseq [[id pair] pairs/compatible]
     (testing id
       (let [report (enumerated pair)]
-        (is (true? (:compatible? report)) (pr-str (:results report)))
+        (is (empty? (unmet report)) (pr-str (:results report)))
         (is (every? #(m/validate compat/Obligation %) (vals (:obligations report))))))))
 
 (deftest a-pair-once-misread-is-never-compatible
@@ -420,14 +449,14 @@
     (testing (str kind " " id ": " why)
       (let [report (enumerated pair)]
         (is (false? (:compatible? report)))
-        (is (seq (:open report)))
+        (is (seq (unmet report)))
         (is (every? #(m/validate compat/Obligation %) (vals (:obligations report))))))))
 
 (deftest a-compatible-pair-near-a-misread-one-stays-compatible
   (doseq [[id pair] pairs/compatible-too]
     (testing id
       (let [report (enumerated pair)]
-        (is (true? (:compatible? report)) (pr-str (:results report)))))))
+        (is (empty? (unmet report)) (pr-str (:results report)))))))
 
 (deftest a-pair-that-fits-and-is-refused-says-why
   (doseq [[id {:keys [reason] :as pair}] pairs/refused-although-compatible]
@@ -437,20 +466,75 @@
         (is (contains? (into #{} (map (comp :reason :refusal)) (vals (:results report)))
                        reason))))))
 
-(deftest a-type-id-no-table-defines-is-reported
+(deftest a-type-id-no-table-defines-is-refused-by-name
   (let [undefined {:params {:x :q/real} :pre [:> (v :x) 0]}
-        defined (assoc undefined :types {:q/real {:schema :int}})]
-    (is (= [:q/real] (:undefined-types (compat/check-compatibility {:model small} undefined undefined))))
+        defined (assoc undefined :types {:q/real {:schema :int}})
+        answering (assoc undefined :output :q/answer)
+        report #(compat/check-compatibility {:model small} %1 %2)
+        refused (fn [id report]
+                  (is (false? (:compatible? report)))
+                  (is (= [id id] (map (comp :type :refusal) (vals (:results report)))))
+                  (is (= #{:undefined-type} (set (map :reason (vals (:results report)))))))]
+    (refused :q/real (report undefined undefined))
+    (is (= [:q/real] (:undefined-types (report undefined undefined))))
     (testing "of a result as of a parameter, each once and in order"
-      (is (= [:q/answer :q/real]
-             (:undefined-types (compat/check-compatibility
-                                {:model small} (assoc undefined :output :q/answer)
-                                (assoc undefined :output :q/answer))))))
-    (testing "not one a side defines, nor a parameter without a type"
-      (is (not (contains? (compat/check-compatibility {:model small} undefined defined)
-                          :undefined-types)))
-      (is (not (contains? (compat/check-compatibility {:model small} {:params [:x]} {:params [:x]})
-                          :undefined-types))))))
+      (refused :q/answer (report answering answering))
+      (is (= [:q/answer :q/real] (:undefined-types (report answering answering)))))
+    (testing "one a defined type is made of, at any depth"
+      (doseq [schema [[:maybe :q/real] [:map [:n :q/real]] [:vector [:or :int :q/real]]
+                      [:map-of :keyword :q/real] [:tuple :int :q/real] :q/real]]
+        (let [side {:params {:x :q/made} :types {:q/made {:schema schema}}}]
+          (refused :q/real (report side side)))))
+    (testing "not one a side defines, a member of an enum, a parameter without a type,
+              nor a name of a form's own registry"
+      (doseq [[required provided]
+              [[undefined defined]
+               [{:params [:x]} {:params [:x]}]
+               (let [side {:params {:x :q/kind} :types {:q/kind {:schema [:enum :q/a :q/b]}}}]
+                 [side side])
+               (let [side {:params {:x :q/own}
+                           :types {:q/own {:schema [:tuple {:registry {:q/in :int}} :q/in]}}}]
+                 [side side])]]
+        (is (not (contains? (report required provided) :undefined-types)))))))
+
+(deftest only-what-the-call-leaves-alone-is-carried-past-it
+  (doseq [[id {:keys [why] :as pair}] pairs/beyond-the-precondition]
+    (testing (str id ": " why)
+      (let [{:keys [counterexamples obligations] :as report} (enumerated pair)]
+        (is (false? (:compatible? report)))
+        (is (= [:post] (map #(get-in obligations [% :role]) (keys counterexamples)))))))
+  (testing "the premise gains the conjuncts over parameters that bear on the claim"
+    (let [{:keys [required provided param-map]}
+          (:precondition-beside-one-of-the-state pairs/compatible-too)
+          [_ post] (compat/compatibility-obligations required provided param-map)]
+      (is (= [:implies [:and [:= (v :n) (v :x)] [:>= (v :x) 2]] [:>= (v :n) 2]]
+             (:expression post)))))
+  (testing "one that cannot be stated is left out, not a reason to refuse"
+    (let [side (assoc caller :pre [:>= [:* (v :x) (v :x)] 0] :post [:>= (v :x) (v :x)])
+          [_ post] (compat/compatibility-obligations side (dissoc side :pre))]
+      (is (= :ready-to-lower (:status post))))))
+
+(deftest state-the-provider-leaves-alone-is-named-when-it-is-not-assumed
+  (let [required {:params [] :frame #{:n :m} :post [:= (v :m) (v :old/m)]}
+        provided {:params [] :frame #{:n}}
+        report (compat/check-compatibility {:model small} required provided)]
+    (is (= [:m] (:not-assumed-unchanged report)))
+    (is (= 1 (count (:counterexamples report))) "sound, and more than is needed")
+    (testing "a provider that says so is not in need of the hint's advice"
+      (is (true? (holds-on? small required
+                            (assoc provided :post [:= (v :m) (v :old/m)])))))
+    (is (not (contains? (compat/check-compatibility {:model small} caller provider)
+                        :not-assumed-unchanged)))))
+
+(deftest every-report-conforms-to-its-schema
+  (doseq [backend [nil {:model small} {:lower true} {:lower false}]
+          [required provided] [[caller provider] [caller (assoc provider :pre [:>= (v :x) 1])]
+                               [{:params {:x :q/no}} {:params {:x :q/no}}]
+                               [{:frame #{:n} :post [:= (v :m) 0]} {:frame #{:n}}]]]
+    (let [report (compat/check-compatibility backend required provided)]
+      (is (nil? (m/explain compat/Result report)))
+      (is (false? (:compatible? report)))
+      (is (= (true? (:lower backend)) (contains? report :lowerable?))))))
 
 (defn- refusals [id]
   (let [{:keys [required provided param-map]} (get pairs/incompatible id)]
@@ -461,6 +545,11 @@
          (first (refusals :two-names-on-one))))
   (is (= [{:reason :type-not-contained :parameter :x :required :p/rec-opt :provided :p/rec-mid} nil]
          (refusals :optional-field-becomes-required)))
+  (testing "a type that names itself is compared by its form alone"
+    (let [{:keys [required provided]} (:recursive-into-a-wider-one pairs/refused-although-compatible)]
+      (is (= {:reason :type-not-contained :parameter :x :required :p/tree-low
+              :provided :p/tree :detail :recursive-type}
+             (:refusal (first (compat/compatibility-obligations required provided)))))))
   (is (= [{:reason :parameter-not-given :parameter :y} nil]
          (refusals :parameter-the-caller-never-gives)))
   (is (= [nil {:reason :frame-not-contained :variables [:n]}] (refusals :wider-frame))))
@@ -485,7 +574,7 @@
 (defn- contract-of
   "A contract over {:x} with the result in :post, from `pre` and `post`."
   [pre post]
-  {:name :generated :params {:x :compat/int} :pre pre :post post})
+  {:name :generated :types int-types :params {:x :compat/int} :pre pre :post post})
 
 (deftest a-provider-differing-in-an-incompatible-way-is-caught
   (doseq [i (range 30)
@@ -496,20 +585,18 @@
                 wider (gen/generate gen-assertion 20 (+ i 3000))]]
     (testing (pr-str [pre post tighter wider])
       (testing "an identical provider is always compatible"
-        (is (true? (compat/compatible? {:model small} required (contract-of pre post)))))
+        (is (true? (holds-on? small required (contract-of pre post)))))
       (testing "a strengthened provider pre is refuted or already implied"
         (let [strengthened (contract-of [:and pre tighter] post)
               [pre-id _] (map :law (compat/compatibility-obligations required strengthened))
               r (compat/check-compatibility {:model small} required strengthened)]
-          (if (:compatible? r)
-            (is (empty? (:open r)))
+          (when (seq (unmet r))
             (is (contains? (:counterexamples r) pre-id)))))
       (testing "a weakened provider post is refuted or already implied"
         (let [weakened (contract-of pre [:or post wider])
               [_ post-id] (map :law (compat/compatibility-obligations required weakened))
               r (compat/check-compatibility {:model small} required weakened)]
-          (if (:compatible? r)
-            (is (empty? (:open r)))
+          (when (seq (unmet r))
             (is (contains? (:counterexamples r) post-id)))
           (testing "and a refutation is honest: the state really breaks it"
             (when-let [state (get-in r [:counterexamples post-id])]
@@ -523,9 +610,9 @@
                 narrow (contract-of [:and pre (gen/generate gen-assertion 20 i)] post)
                 strong (contract-of pre [:and post (gen/generate gen-assertion 20 i)])]]
     (testing (pr-str [pre post])
-      (is (true? (compat/compatible? {:model small} c c)) "reflexive")
-      (is (true? (compat/compatible? {:model small} c narrow)) "a stronger pre is compatible")
-      (is (true? (compat/compatible? {:model small} c strong)) "a stronger post is compatible"))))
+      (is (true? (holds-on? small c c)) "reflexive")
+      (is (true? (holds-on? small c narrow)) "a stronger pre is compatible")
+      (is (true? (holds-on? small c strong)) "a stronger post is compatible"))))
 
 ;; ------------------------------------------------ refine and trifecta wiring
 
@@ -536,11 +623,11 @@
               :effect {:x [:+ (v :x) (v :n)]} :result [:+ (v :x) (v :n)]}
           caller* (assoc op :name :wants)]
       (is (m/validate rf/Contract op))
-      (is (true? (compat/compatible? {:model (range 0 3)} caller* op)))))
+      (is (true? (holds-on? (range 0 3) caller* op)))))
   (testing "a caller that demands a constant result is refuted"
     (let [op {:params [:n] :pre true :post [:= [:var :refine/ret] (v :n)] :frame #{}}
           caller* (assoc op :name :wants :post [:= [:var :refine/ret] 3])]
-      (is (false? (compat/compatible? {:model [0 1 2 3]} caller* op))))))
+      (is (false? (holds-on? [0 1 2 3] caller* op))))))
 
 (defn statements?
   "The obligations of `[required provided param-map]` are both stated, in role

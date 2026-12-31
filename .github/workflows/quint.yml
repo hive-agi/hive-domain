@@ -29,7 +29,7 @@ env:
 jobs:
   quint:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -186,3 +186,25 @@ jobs:
               exit 1
             }
           done
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Setup protoc
+        run: |
+          if ! command -v protoc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y protobuf-compiler
+          fi
+          protoc --version
+
+      # The Clojure tests that skip without Quint. A SKIP is a failure here.
+      - name: Tests that need Quint
+        run: |
+          HIVE_QUINT="$RUNNER_TEMP/quint/node_modules/.bin/quint" scripts/quint-tests.sh

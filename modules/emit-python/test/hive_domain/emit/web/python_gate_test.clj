@@ -143,6 +143,11 @@
     ;; the guards of the publication keep every step inside the type
     (is (= 0 (:exits (verdict (machine :publish) identity))))))
 
+(deftest the-gate-answer-says-when-the-near-cases-reached-the-cap
+  (with-python
+    (is (false? (:capped? (verdict (machine :leap) identity))))
+    (is (true? (:capped? (verdict (machine :walk) identity))))))
+
 (def ^:private safe-max 9007199254740991)
 
 (def ^:private large [:get [:var :state] :n])

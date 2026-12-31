@@ -38,6 +38,14 @@
   (testing "a parameter that is itself an integer type"
     (is (= {[:x] {:min 0}} (bounds/of-paths types {:x :t/cents} [[:x]])))))
 
+(deftest an-entry-that-is-a-type-id-alone-is-a-field-of-that-type
+  (let [types (assoc types :t/row {:schema [:map :t/cents [:n [:int {:max 5}]]]})
+        paths [[:x :t/cents] [:x :n] [:x :missing]]]
+    (is (= {[:x :t/cents] {:min 0} [:x :n] {:max 5}}
+           (bounds/of-paths types {:x :t/row} paths)))
+    (is (= {:reason :path-not-an-integer :paths [[:x :missing]]}
+           (bounds/type-refusal types {:x :t/row} {} paths)))))
+
 (deftest no-bound-is-invented
   (is (nil? (at :delta)))
   (is (nil? (at :label)))

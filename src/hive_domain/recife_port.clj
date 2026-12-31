@@ -18,7 +18,8 @@
             [hive-domain.fs :as fs]
             [hive-domain.model :as model]
             [hive-domain.tools :as tools]
-            [malli.core :as m]))
+            [malli.core :as m]
+            [hive-domain.tlc-turn :as tlc-turn]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -64,25 +65,51 @@
   [spec]
   (merge run-options (:opts spec)))
 
+(defn- without-replay
+  "`component`, a temporal property typed so that recife does not evaluate it
+   again over an endless run. That evaluation throws under the Malli hive-domain
+   uses, and the counterexample is lost with it. TLC checks both types alike."
+  [component]
+  (cond-> component
+    (= :recife.core/Property (type component))
+    (vary-meta assoc :type :recife.core/ActionProperty)))
+
 (defn- run-fn
   "The recife run function of hive-recife's `check!`, run with `options`."
   [run-model options]
   (fn [{:keys [init-state components]}]
-    (run-model init-state (set components) options)))
+    (run-model init-state (into #{} (map without-replay) components) options)))
+
+(defn- quietly
+  "The answer of `run`, a function of no arguments, without what it prints:
+   tla-edn prints its whole operator map before a model check. When `run`
+   throws, what it printed is shown first."
+  [run]
+  (let [printed (java.io.StringWriter.)]
+    (try
+      (binding [*out* printed] (run))
+      (catch Throwable error
+        (print (str printed))
+        (flush)
+        (throw error)))))
 
 (defn check!
   "Model-check machine `id` of `artifact`: a hive-recife ModelCheckResult,
    with the recife `:options` the run used. `class-dir` is where the lowered
    namespace is written; `check` and `run-model` are hive-recife's `check!`
    and recife's `run-model`. With `excluded` law ids, those laws' components
-   are left out of the run (the re-check after a refutation)."
+   are left out of the run (the re-check after a refutation). What the run
+   prints is shown only when it throws. One check runs at a time in a process;
+   one that cannot start answers `hive-domain.tlc-turn/busy`."
   ([ports artifact id] (check! ports artifact id []))
   ([{:keys [class-dir check run-model]} artifact id excluded]
-   (let [ns-sym (lowered-namespace id)
-         spec (load-model-spec! class-dir ns-sym
-                                (lowered-source artifact id ns-sym excluded))
-         options (options-of spec)]
-     (assoc (check spec (run-fn run-model options)) :options options))))
+   (tlc-turn/alone
+    (fn []
+      (let [ns-sym (lowered-namespace id)
+            spec (load-model-spec! class-dir ns-sym
+                                   (lowered-source artifact id ns-sym excluded))
+            options (options-of spec)]
+        (assoc (quietly #(check spec (run-fn run-model options))) :options options))))))
 
 (defn port
   "A `(fn [artifact machine-id])` -> ModelCheckResult when recife and
@@ -94,6 +121,8 @@
      (if fns
        (partial check! (assoc fns :class-dir (io/file class-dir)))
        (tools/unavailable unavailable-reason)))))
+
+(m/=> quietly [:=> [:cat fn?] :any])
 
 (m/=> check! [:function
               [:=> [:cat :map :map :qualified-keyword] :map]

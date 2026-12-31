@@ -388,6 +388,26 @@
    {:required {:params [] :frame #{:n :m}}
     :provided {:params [] :frame #{:n}}}})
 
+(def beyond-the-precondition
+  "Pair id -> a pair that does not fit, where the caller's precondition speaks of
+   something the call may change."
+  {:state-the-call-changes
+   {:why "n = 2 before the call, n = 0 after it"
+    :required {:params [] :frame #{:n} :pre [:>= (v :n) 2] :post [:>= (v :n) 2]}
+    :provided {:params [] :frame #{:n} :post [:>= (v :n) 0]}}
+
+   :state-the-provider-has-no-frame-for
+   {:why "without a frame the provider may change n"
+    :required {:params [] :pre [:>= (v :n) 2] :post [:>= (v :n) (v :old/n)]}
+    :provided {:params [] :post [:>= (v :n) 0]}}
+
+   :parameter-only-beside-the-state
+   {:why "x = 0, n = 2 before the call, n = 0 after it"
+    :required (side {:x :p/mid} :frame #{:n} :pre [:>= [:+ (v :x) (v :n)] 2]
+                    :post [:>= [:+ (v :x) (v :n)] 2])
+    :provided (side {:x :p/mid} :frame #{:n} :post [:>= (v :n) 0])
+    :domain {:x (range 0 4)}}})
+
 (def misread
   "Pair id -> a pair no provider may stand in for, and that was once answered
    compatible because a side was read as saying less than it does. `:kind` is
@@ -505,7 +525,13 @@
     :provided (side {:x :p/ab} :output :p/mid
                     :post [:and [:implies [:= (v :x) :a] [:<= (v :result) 1]]
                            [:implies [:= (v :x) :b] [:= (v :result) 2]]])
-    :domain {:x [:a :b] :result (range 0 4)}}})
+    :domain {:x [:a :b] :result (range 0 4)}}
+
+   :field-of-any-value
+   {:kind :right-before :why "the call x = {:n 0.5}"
+    :required (side {:x :p/any} :pre [:> [:get (v :x) :n] 0])
+    :provided (side {:x :p/any} :pre [:>= [:get (v :x) :n] 1])
+    :domain {:x [{:n 0.5} {:n 1}]}}})
 
 (def compatible-too
   "Pair id -> a compatible pair near one of `misread`."
@@ -544,10 +570,36 @@
                            [:implies [:= (v :x) :b] [:= (v :result) 0]]])
     :domain {:x [:a :b] :result (range 0 4)}}
 
-   :caller-that-never-calls
-   {:required (side {:x :p/mid} :pre false)
-    :provided (side {:x :p/low})
-    :domain {:x (range 0 4)}}})
+   :precondition-the-answer-rests-on
+   {:required (side {:a :p/mid} :pre [:>= (v :a) 2] :post [:>= (v :result) 2])
+    :provided (side {:x :p/mid} :post [:= (v :result) (v :x)])
+    :param-map {:a :x}
+    :domain {:x (range 0 4) :result (range 0 4)}}
+
+   :precondition-through-another-parameter
+   {:required (side {:x :p/int :y :p/int} :pre [:and [:>= (v :x) (v :y)] [:>= (v :y) 2]]
+                    :post [:>= (v :result) 2])
+    :provided (side {:x :p/int :y :p/int} :post [:= (v :result) (v :x)])}
+
+   :precondition-beside-one-of-the-state
+   {:required (side {:x :p/mid} :frame #{:n} :pre [:and [:>= (v :x) 2] [:>= (v :n) 5]]
+                    :post [:>= (v :n) 2])
+    :provided (side {:x :p/mid} :frame #{:n} :post [:= (v :n) (v :x)])
+    :domain {:x (range 0 4)}}
+
+   :bounds-of-a-field
+   {:required (side {:x :p/rec-mid} :post [:>= [:get (v :x) :n] 0])
+    :provided (side {:x :p/rec-mid})
+    :domain {:x [{:n 0} {:n 3}]}}
+
+   :record-into-any-map
+   {:required (side {:x :p/rec-mid})
+    :provided {:params {:x :p/map} :types {:p/map {:schema [:map]}}}}
+
+   :field-of-a-typed-parameter
+   {:required (side {:x :p/rec-mid} :pre [:> [:get (v :x) :n] 0])
+    :provided (side {:x :p/rec-mid} :pre [:>= [:get (v :x) :n] 1])
+    :domain {:x [{:n 0} {:n 1} {:n 3}]}}})
 
 (def refused-although-compatible
   "Pair id -> a pair that fits and is refused all the same, with the `:reason`
@@ -577,6 +629,23 @@
     :required (side {:x :p/nil-first})
     :provided (side {:x :p/ab})
     :domain {:x [:a]}}
+
+   :recursive-into-a-wider-one
+   {:reason :type-not-contained
+    :required (side {:x :p/tree-low})
+    :provided (side {:x :p/tree})}
+
+   :caller-that-never-calls
+   {:reason :no-possible-call
+    :required (side {:x :p/mid} :pre false)
+    :provided (side {:x :p/low})
+    :domain {:x (range 0 4)}}
+
+   :caller-outside-its-own-type
+   {:reason :no-possible-call
+    :required (side {:x :p/mid} :pre [:> (v :x) 3])
+    :provided (side {:x :p/text})
+    :domain {:x (range 0 4)}}
 
    :default-into-an-open-map
    {:reason :type-not-contained

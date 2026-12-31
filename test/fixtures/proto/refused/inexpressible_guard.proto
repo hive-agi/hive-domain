@@ -4,10 +4,11 @@ syntax = "proto3";
 
 package counter;
 
+import "buf/validate/validate.proto";
 import "hive/domain/v1/options.proto";
 
 message State {
-  int64 n = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 0 :max 3}]"];
+  int64 n = 1 [(buf.validate.field).int64 = {gte: 0, lte: 3}];
 }
 
 message NoInput {}

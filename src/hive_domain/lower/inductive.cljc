@@ -24,7 +24,9 @@
             [hive-domain.lower.bounds :as bounds]
             [malli.core :as m]
             [hive-domain.declared :as declared]
-            [hive-domain.expr.collection :as collection]))
+            [hive-domain.expr.collection :as collection]
+            [hive-domain.lower.ansatz :as ansatz]
+            [clojure.string :as str]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -70,7 +72,7 @@
               (if (= :state name) {} fields)
               (if (= :input name) ::none input))]))
 
-(defn- rewrite
+(defn rewrite
   "Replace free state field and input reads simultaneously. A quantifier's
    binder scopes only its body, and cannot capture a free name of an update."
   [expression fields input]
@@ -238,13 +240,20 @@
 
 (defn- invariant-obligations
   "The initial obligation and the steps of one invariant. `siblings` holds the
-   `:hypotheses` every step is given and, under `:assumes`, the invariants they
-   come from."
+   `:hypotheses` every step is given, under `:assumes` the invariants they come
+   from, and under `:suffix` what tells its theorem from the one that assumes
+   every invariant, nil for that one."
   [types machine-id {:keys [state initial transitions]} siblings invariant-id law]
-  (let [base {:machine machine-id :invariant invariant-id}
+  (let [{:keys [assumes hypotheses suffix]} siblings
+        base {:machine machine-id :invariant invariant-id}
         named (fn [parts extra]
                 (let [id (obligation-id machine-id invariant-id parts)]
                   (merge base {:law id} extra)))
+        step (fn [parts extra]
+               (let [{:keys [law] :as found} (named parts extra)]
+                 (cond-> found
+                   suffix (assoc :theorem-name
+                                 (symbol (str (ansatz/theorem-symbol law) suffix))))))
         init (named ["init"] {:kind :inductive-init :assumes []})]
     (if (not= :invariant (:kind law))
       [(stated init types state
@@ -253,14 +262,31 @@
        (stated init types state (initial-claim (:expression law) initial))
        (for [[transition-id transition] (sort-by (comp str key) transitions)
              [index input] (map-indexed vector (:input-domain transition))]
-         (stated (named ["step" transition-id (inc index)]
-                        {:kind :inductive-step
-                         :transition transition-id
-                         :input input
-                         :assumes (:assumes siblings)})
+         (stated (step ["step" transition-id (inc index)]
+                       {:kind :inductive-step
+                        :transition transition-id
+                        :input input
+                        :assumes assumes})
                  types state
-                 (step-claim types state (:hypotheses siblings) (:expression law)
+                 (step-claim types state hypotheses (:expression law)
                              transition input)))))))
+
+(defn- assumptions
+  "The hypotheses the steps of a machine take from its `invariants`, those in
+   `kept` alone. The `:suffix` numbers the invariants left out by their place
+   in sorted order, so theorems from different hypotheses never share a name:
+   the kernel remembers names."
+  [invariants laws kept]
+  (let [usable (->> (distinct invariants)
+                    (filter #(= :invariant (:kind (get laws %))))
+                    (remove #(:vacuous? (get laws %)))
+                    (remove #(reads-whole-state? (:expression (get laws %)))))
+        used (filter kept usable)
+        dropped (keep-indexed (fn [index id] (when-not (kept id) (inc index)))
+                              (sort usable))]
+    {:assumes (vec (sort used))
+     :hypotheses (mapcat #(conjuncts (:expression (get laws %))) used)
+     :suffix (when (seq dropped) (str "_without_" (str/join "_" dropped)))}))
 
 (defn obligations
   "Every inductive obligation of `machine`, by obligation id.
@@ -272,23 +298,55 @@
    of every step, so the invariants are proved inductive together, and
    `:assumes` names them on each obligation: a proven step establishes its
    invariant only when every one of them is established too
-   (`hive-domain.induction`). A machine without transitions has no obligations:
-   its behaviour is not declared, so nothing inductive can be said of it."
-  [types machine-id {:keys [invariants transitions] :as machine} laws]
+   (`hive-domain.induction`). When `machine` carries `::assuming`, a set of
+   invariant ids, the steps assume those of them alone, under theorem names of
+   their own (see `restating`). A machine without transitions has no
+   obligations: its behaviour is not declared, so nothing inductive can be said
+   of it."
+  [types machine-id {:keys [invariants transitions] ::keys [assuming] :as machine} laws]
   (if (empty? transitions)
     (sorted-map)
-    (let [assumed (->> (distinct invariants)
-                       (filter #(= :invariant (:kind (get laws %))))
-                       (remove #(:vacuous? (get laws %)))
-                       (remove #(reads-whole-state? (:expression (get laws %)))))
-          siblings {:assumes (vec (sort assumed))
-                    :hypotheses (mapcat #(conjuncts (:expression (get laws %))) assumed)}]
+    (let [types (bounds/raised types)
+          siblings (assumptions invariants laws (or assuming (constantly true)))]
       (oid/distinct-index
        (sorted-map)
        (for [invariant-id (distinct invariants)
              obligation (invariant-obligations types machine-id machine siblings
                                                invariant-id (get laws invariant-id))]
          [(:law obligation) obligation])))))
+
+(defn restating
+  "`(fn [machine-id assumes])` answering the `obligations` of a machine of
+   `machines` whose steps assume the invariants `assumes` alone, nil for a
+   machine that is not there. `laws-on` answers the laws for a machine id, its
+   vacuous ones marked (`hive-domain.premise/marked`). Answers are remembered:
+   a machine has one obligation per certificate and few distinct sets of
+   assumptions."
+  [types machines laws-on]
+  (let [stated (memoize (fn [machine-id kept]
+                          (when-let [machine (get machines machine-id)]
+                            (obligations types machine-id
+                                         (assoc machine ::assuming kept)
+                                         (laws-on machine-id)))))]
+    (fn [machine-id assumes] (stated machine-id (set assumes)))))
+
+(defn as-assumed
+  "`obligation` as `restate` (see `restating`) states it under the invariants
+   `certificate` says it assumed, when that is a list of other invariants than
+   the ones `obligation` assumes; else `obligation` itself. A record that names
+   an unknown invariant, or lists them in another order, equals the `:assumes`
+   of no obligation this answers. An `obligation` that is refused, as that of a
+   vacuous invariant is, is answered as it is: it is never proven again."
+  [restate {:keys [law machine assumes status] :as obligation} certificate]
+  (let [recorded (:assumes certificate)]
+    (or (when (and machine (= :ready-to-lower status)
+                   (vector? recorded) (not= assumes recorded))
+          (get (restate machine recorded) law))
+        obligation)))
+
+(m/=> as-assumed [:=> [:cat ifn? [:maybe :map] [:maybe :map]] [:maybe :map]])
+
+(m/=> restating [:=> [:cat [:maybe :map] [:maybe :map] ifn?] ifn?])
 
 (m/=> obligation-id
   [:=> [:cat :keyword :keyword [:sequential [:or :string :keyword pos-int?]]] :keyword])

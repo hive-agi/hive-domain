@@ -222,7 +222,7 @@
                                   (:certificates bundle))))
             (throw (ex-info "Refinement certificates did not reverify"
                             {:error :hive-domain.proto-chain/refinement-certificate})))
-        opts (cond-> {:domain spec
+        opts (cond-> {:domain spec :vars vars
                       :values {:declared [0 1 2] :confirmed [0 1 2]}}
                bundle (assoc :bundle bundle
                              :require-stamp :proven

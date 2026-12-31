@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package parcela;
 
+import "buf/validate/validate.proto";
 import "hive/domain/v1/options.proto";
 
 enum Status {
@@ -14,22 +15,22 @@ enum Status {
 }
 
 message Details {
-  int64 amount = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 1, :max 3}]"];
+  int64 amount = 1 [(buf.validate.field).int64 = {gte: 1, lte: 3}];
 }
 
 message NoInput {
 }
 
 message Payment {
-  int64 paid = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 1, :max 3}]"];
+  int64 paid = 1 [(buf.validate.field).int64 = {gte: 1, lte: 3}];
 }
 
 message State {
   Status status = 1;
-  int64 amount = 2 [(hive.domain.v1.domain_schema) = "[:int {:min 1, :max 3}]"];
-  int64 amount_paid = 3 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 3}]"];
-  int64 received_count = 4 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 2}]"];
-  int64 ledger_entries = 5 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 2}]"];
+  int64 amount = 2 [(buf.validate.field).int64 = {gte: 1, lte: 3}];
+  int64 amount_paid = 3 [(buf.validate.field).int64 = {gte: 0, lte: 3}];
+  int64 received_count = 4 [(buf.validate.field).int64 = {gte: 0, lte: 2}];
+  int64 ledger_entries = 5 [(buf.validate.field).int64 = {gte: 0, lte: 2}];
 }
 
 service Machine {

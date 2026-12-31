@@ -342,6 +342,13 @@
            (select-keys result [:valid? :errors]))
         "the build refuses the faulting update as a finite-domain exit")))
 
+(deftest a-malformed-guard-throws-when-domain-exits-is-called
+  (doseq [states [[{:x 0}] []]]
+    (is (thrown-with-msg? Exception #"invalid domain expression"
+                          (transition/domain-exits
+                           (assoc faulting-transition :guard [:nope] :state-domain states)))
+        (str "over " (count states) " states"))))
+
 (deftest build-rejects-enabled-transition-with-out-of-domain-result
   (let [unsafe (assoc-in settlement-retry [:updates :attempts] [:literal 9])
         result (build/validate-transition unsafe settlement-domain :settlement/retry-machine)]

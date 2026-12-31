@@ -37,7 +37,8 @@
     (is (= :unknown-transition (:error (fire initial :other/launch {}))))
     (is (= (glue/manifest spec table) manifest))
     (is (= 9 (count (:transitions manifest))))
-    (is (= {:input :uci/no-input :output :uci/engine-state :effect :wire/go :direction :command}
+    (is (= {:input :uci/no-input :output :uci/engine-state :effect :wire/go :direction :command
+            :failure {:transition :uci/transport-failed :input {}}}
            (get-in manifest [:transitions :uci/go])))
     (is (= (machine/declaration-hash {:domain spec :machine :uci/engine}) (:spec-hash manifest)))
     (is (= :manifest-mismatch

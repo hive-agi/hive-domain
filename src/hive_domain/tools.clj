@@ -9,7 +9,9 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [hive-domain.resource :as resource]
-            [malli.core :as m])
+            [hive-domain.stage :as stage]
+            [malli.core :as m]
+            [hive-domain.version :as version])
   (:import [java.io File]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -58,10 +60,40 @@
           str/trim
           not-empty))
 
-(defn hive-domain-version
-  "hive-domain's own version, so a scaffold pins the generator that wrote it."
+(defn coordinate-of
+  "The deps coordinate of the hive-domain that runs from the URL `source`, its
+   jar or its `hive_domain/tools.clj`: `{:mvn/version v}` from the pom.properties
+   of its own jar, `{:git/sha sha}` in the checkout tools.deps makes of a git
+   dependency (`<gitlibs>/libs/<group>/<artifact>/<sha>/`), else `{:local/root
+   dir}`. Nil for no source, or a jar without a version. Never read from another
+   jar: a dependency can bring an older hive-domain onto the classpath."
+  [^java.net.URL source]
+  (case (some-> source .getProtocol)
+    nil nil
+    "jar" (when-let [found (version/jar-version source)]
+            {:mvn/version found})
+    "file" (let [root (nth (iterate #(.getParentFile ^File %) (io/file source)) 3)]
+             (if-let [[_ sha] (re-find #"/libs/[^/]+/[^/]+/([0-9a-f]{40})(?:/|$)" (str root))]
+               {:git/sha sha}
+               {:local/root (str root)}))
+    nil))
+
+(defn hive-domain-coordinate
+  "`coordinate-of` the hive-domain that is running."
   []
-  (or (artifact-version "io.github.hive-agi" "hive-domain") "RELEASE"))
+  (coordinate-of (version/running-code "hive_domain/tools.clj")))
+
+(defn version-of
+  "The version a bundle records for hive-domain at `coordinate`: the version of
+   its jar, the sha of a git dependency, or \"RELEASE\" for a checkout, whose
+   content no version names."
+  [coordinate]
+  (or (:mvn/version coordinate) (:git/sha coordinate) version/unpublished))
+
+(defn hive-domain-version
+  "The version of the hive-domain that is running (`version-of`)."
+  []
+  (version-of (hive-domain-coordinate)))
 
 (defn tool-versions
   "Versions of the tools whose output a bundle records; nil where unknown."
@@ -638,6 +670,31 @@
                   (catch Throwable t (answer-of-throw t)))))
             :artifact-theorem-absent))))))
 
+(defn- polled-limit
+  "The number `limit`, which throws when read inside a stage whose bound has
+   passed. omega compares its work count with its limit at every charge and
+   looks at nothing else while it runs, so its limit is where it can be told
+   to stop: an interrupt alone leaves it running to the end of its budget
+   (measured on ansatz 0.2.748: 1.6 to 2.3 s against 0.1 to 0.3 s). The limit,
+   its message and the count per omega call stay what they are."
+  [limit]
+  (proxy [Number] []
+    (longValue [] (stage/check-cancelled!) (long limit))
+    (intValue [] (int limit))
+    (doubleValue [] (double limit))
+    (floatValue [] (float limit))
+    (toString [] (str limit))))
+
+(defn- cancellable
+  "`prove` with omega's work limit polled (`polled-limit`); `prove` itself on a
+   kernel that has no such limit."
+  [prove]
+  (if-let [work-limit (resolve-port 'ansatz.tactic.omega.omega-m/*work-limit*)]
+    (fn [& args]
+      (with-bindings {work-limit (polled-limit @work-limit)}
+        (apply prove args)))
+    prove))
+
 (defn ansatz-ports
   "The ports of `proof/ansatz-backend` bound to a live hive-ansatz and Ansatz
    kernel, storing artifacts content-addressed under `store`; nil when
@@ -658,8 +715,8 @@
                                                                    (parse-params params)
                                                                    prop))))
           kernel {:fns fns :env env :codec ((:cbor-codec fns)) :store store}]
-      {:prover (fn [theorem params prop tactics]
-                 ((:prove! fns) env theorem params prop tactics))
+      {:prover (cancellable (fn [theorem params prop tactics]
+                              ((:prove! fns) env theorem params prop tactics)))
        :persist (fn [{:keys [theorem]}] (store-artifact! kernel theorem))
        :verify-artifact (fn [address theorem params prop]
                           (artifact-verdict kernel address theorem params prop))})))
@@ -667,5 +724,8 @@
 (m/=> unavailable [:=> [:cat :string] :map])
 (m/=> unavailable? [:=> [:cat :any] :boolean])
 (m/=> resolve-ports [:=> [:cat [:map-of :keyword :qualified-symbol]] [:maybe :map]])
+(m/=> hive-domain-coordinate [:=> [:cat] [:maybe [:map-of :keyword :string]]])
+(m/=> version-of [:=> [:cat [:maybe :map]] :string])
+(m/=> hive-domain-version [:=> [:cat] :string])
 (m/=> tool-versions [:=> [:cat] [:map-of :keyword [:maybe :string]]])
 (m/=> version-gaps [:=> [:cat :map] :map])

@@ -119,3 +119,34 @@
       (is (thrown? clojure.lang.ExceptionInfo (expr/compile-predicate malformed)))
       (is (thrown? clojure.lang.ExceptionInfo (expr/holds? malformed (first environments))))
       (is (thrown? clojure.lang.ExceptionInfo (expr/evaluate malformed (first environments)))))))
+
+(deftest a-lowering-validates-each-guard-and-update-once
+  (testing "expr/compile-expression: validated when compiled, not when called"
+    (let [compiled (expr/compile-expression [:+ [:get [:var :state] :n] 1])]
+      (is (zero? (validations #(compiled {:state {:n 1}}))))
+      (is (= 2 (compiled {:state {:n 1}})))
+      (is (expr/fault? (compiled {})) "a fault stays a fault, never false")
+      (is (thrown? clojure.lang.ExceptionInfo (expr/compile-expression [:no-such-operator 1])))))
+  (testing "1600 states: 4 guards and 12 updates, each asked once"
+    (is (= 16 (validations #(deadlock/reachable @grid)))))
+  (testing "domain-exits asks its one guard and three updates once"
+    (is (= 4 (validations #(doall (transition/domain-exits
+                                   (get-in @grid [:transitions :grid/east]))))))))
+
+(deftest another-expression-never-runs-as-the-one-the-index-was-built-from
+  (let [n [:get [:var :state] :n]
+        original {:id :probe/t :state-domain [{:n 0} {:n 1} {:n 2}] :input-domain [:go]
+                  :guard [:< n 1] :updates {:n [:+ n 1]}}
+        index (transition/domain-index original)]
+    (is (false? (transition/enabled? original index {:n 1} :go)))
+    (testing "a guard mutant asked with the index of the original has its own guard"
+      (is (true? (transition/enabled? (assoc original :guard true) index {:n 1} :go))))
+    (testing "and its own updates"
+      (is (= {:n 2} (transition/step (assoc original :updates {:n [:+ n 2]}) index {:n 0} :go))))
+    (testing "a malformed mutant is refused as its own expression"
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (transition/enabled? (assoc original :guard [:no-such-operator 1])
+                                        index {:n 0} :go)))
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (transition/step (assoc original :updates {:n [:no-such-operator 1]})
+                                    index {:n 0} :go))))))

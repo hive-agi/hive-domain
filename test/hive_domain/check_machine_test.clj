@@ -193,7 +193,8 @@
     (testing "beside rows that ran, it is named as skipped, not as run"
       (is (= {:status :ran :ran [:dead-transitions]
               :skipped [{:check :x :subject [:counter/machine :transition :counter/bump]}]}
-             (status [(nth check-machine/checks 10) skipped-row]))))))
+             (status [(first (filter #(= :dead-transitions (:id %)) check-machine/checks))
+                      skipped-row]))))))
 
 (deftest an-option-of-check-outside-its-shape-is-refused-by-name
   (let [refusal (fn [options]
@@ -428,11 +429,22 @@
     (testing "no correct example has a step its type silently disables"
       (is (= {:caixa {} :parcela {} :outbound {} :bazaar {}} (update-vals machines disabled))))
     (testing "the double post is refused: both applies leave the state type from
-              a reachable state"
+              a reachable state, and the laws against it are broken"
       (is (= [[[:caixa/machine :transition :caixa/apply-r1]
                :enabled-transition-leaves-finite-state-domain]
               [[:caixa/machine :transition :caixa/apply-r2]
-               :enabled-transition-leaves-finite-state-domain]]
+               :enabled-transition-leaves-finite-state-domain]
+              [[:caixa/machine :invariants :caixa/applied-once-1] :reachable-violates-invariant]
+              [[:caixa/machine :invariants :caixa/applied-once-2] :reachable-violates-invariant]
+              [[:caixa/machine :invariants :caixa/total-in-range-1] :reachable-violates-invariant]
+              [[:caixa/machine :law :caixa/applied-is-final-1.apply-r1.1 :checked-on]
+               :step-violates-law]
+              [[:caixa/machine :law :caixa/applied-is-final-1.apply-r1.2 :checked-on]
+               :step-violates-law]
+              [[:caixa/machine :law :caixa/applied-is-final-2.apply-r2.1 :checked-on]
+               :step-violates-law]
+              [[:caixa/machine :law :caixa/applied-is-final-2.apply-r2.2 :checked-on]
+               :step-violates-law]]
              (refusals (caixa/defective-spec)))))
     (testing "the report of the double post still counts the steps its type disables"
       (is (= {[:caixa/machine :caixa/apply-r1] 4 [:caixa/machine :caixa/apply-r2] 9}
@@ -520,9 +532,17 @@
                       {:check :domain-exits
                        :subject [:counter/machine :transition :counter/close]}
                       {:check :law-premises
+                       :subject [:counter/machine :law :counter/bump-stays :checked-on]}
+                      {:check :law-premises
                        :subject [:counter/machine :law :counter/close-stays :checked-on]}
                       {:check :terminal-coverage
-                       :subject [:counter/machine :terminal]}]}
+                       :subject [:counter/machine :terminal]}
+                      {:check :reached-laws
+                       :subject [:counter/machine :invariants :counter/bounded]}
+                      {:check :reached-laws
+                       :subject [:counter/machine :law :counter/bump-stays :checked-on]}
+                      {:check :reached-laws
+                       :subject [:counter/machine :law :counter/close-stays :checked-on]}]}
            (get-in (domain/check noted-two) [:machines :counter/machine :bounded-checks]))))
   (testing "compile-domain carries the same report"
     (is (= {:status :skipped
@@ -532,7 +552,7 @@
                    [:report :machine-checks :counter/machine :bounded-checks])))
     (is (= {:status :ran
             :ran [:initial-in-domain :dead-transitions :domain-exits :law-premises
-                   :terminal-coverage]}
+                   :terminal-coverage :reached-laws]}
            (get-in (domain/compile-domain counter)
                    [:report :machine-checks :counter/machine :bounded-checks])))))
 
@@ -565,7 +585,7 @@
       (is (nil? (refusals note-state)))
       (is (= {:status :ran
               :ran [:initial-in-domain :dead-transitions :domain-exits :law-premises
-                   :terminal-coverage]}
+                   :terminal-coverage :reached-laws]}
              (get-in (domain/check note-state)
                      [:machines :counter/machine :bounded-checks])))
       (is (= [[[:counter/machine :transition :counter/bump :guard] :type-mismatch]]
@@ -603,8 +623,10 @@
                    (assoc-in [:laws :counter/bounded] law)
                    (assoc-in (conj machine :initial) initial)))
         premised (assoc claim :when [:= status :closed])]
-    (testing "the :when is false at the initial state: no violation"
-      (is (nil? (refusals (spec premised {:status :open :n 0})))))
+    (testing "the :when is false at the initial state: no violation there, only
+              at the first closed state a step reaches"
+      (is (= [[[:counter/machine :invariants :counter/bounded] :reachable-violates-invariant]]
+             (refusals (spec premised {:status :open :n 0})))))
     (testing "the :when holds at the initial state and the claim does not: refused"
       (is (= [[[:counter/machine :initial :counter/bounded] :initial-violates-invariant]]
              (refusals (spec premised {:status :closed :n 0})))))

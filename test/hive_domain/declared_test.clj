@@ -86,6 +86,7 @@
     {"case_export.cljc::machine-essence" [1 copies]
      "case_export.cljc::named-guard" [1 writes]
      "check_machine.cljc::guard-violations" [2 label]
+     "core.cljc::valid-report" [1 "names the premise in a warning"]
      "emit/go/claims.clj::read-transition" [1 copies]
      "emit/go/plan.clj::transition-plan" [1 label]
      "emit/tla.clj::action" [1 label]
@@ -106,9 +107,14 @@
      "proto/behaviour.cljc::transition-method?" [1 option]
      "proto/options.clj::method-numbers" [1 option]
      "proto/refinement.clj::statement" [2 loop-guard]
+     "refine/assigned.cljc::visit-loop" [1 loop-guard]
+     "refine/inside.cljc::walk" [1 loop-guard]
      "refine/lower.clj::loop-form" [1 loop-guard]
      "schema.cljc::LawDef" [2 "declares the keys"]
-     "schema.cljc::TransitionDef" [1 "declares the key"]}))
+     "schema.cljc::TransitionDef" [1 "declares the key"]
+     "transition.cljc::DomainIndex" [1 "declares the key of the index"]
+     "transition.cljc::domain-index" [1 "builds the index entry of the declared guard"]
+     "transition.cljc::enabled?" [1 "reads the index, not the transition"]}))
 
 (deftest only-declared-reads-the-optional-fields-of-laws-and-transitions
   (is (= (update-vals not-reads first) (source-mentions))

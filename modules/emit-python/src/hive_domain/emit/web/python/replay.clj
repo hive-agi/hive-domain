@@ -179,16 +179,24 @@
 
 (defn- invalid-rows
   "The transition and `step` answer the problem of a state or an input outside
-   its type, the state first."
-  [state-record {:keys [id name input-record]}]
-  (let [state (form/record state-record (base-value state-record))]
-    (for [[part args problem]
-          (concat (for [[value problem] (record-violations state-record)]
-                    ["state" [value nil] problem])
-                  (for [[value problem] (record-violations input-record)]
-                    ["input" [state value] problem]))
-          [target all-args] [[name args] ["step" (into [(form/wire-text id)] args)]]]
-      [target all-args (form/invalid part problem)])))
+   its type, the state first, and the guard does not hold there, not even beside
+   a good one."
+  [state-record {:keys [id name enabled-name input-record]}]
+  (let [state (form/record state-record (base-value state-record))
+        input (form/record input-record (base-value input-record))
+        states (record-violations state-record)
+        inputs (record-violations input-record)]
+    (concat
+     (for [[part args problem]
+           (concat (for [[value problem] states]
+                     ["state" [value nil] problem])
+                   (for [[value problem] inputs]
+                     ["input" [state value] problem]))
+           [target all-args] [[name args] ["step" (into [(form/wire-text id)] args)]]]
+       [target all-args (form/invalid part problem)])
+     (for [args (concat (map (fn [[value]] [value input]) states)
+                        (map (fn [[value]] [state value]) inputs))]
+       [enabled-name args false]))))
 
 ;; --- the classes -------------------------------------------------------------
 

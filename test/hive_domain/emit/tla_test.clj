@@ -11,7 +11,8 @@
             [hive-domain.schema :as schema]
             [hive-domain.workspace :as workspace]
             [malli.core :as m]
-            [hive-domain.evidence :as evidence])
+            [hive-domain.evidence :as evidence]
+            [hive-domain.expr :as expr])
   (:import [java.io ByteArrayOutputStream File PrintStream]
            [java.lang.management ManagementFactory]
            [java.net URL URLClassLoader]
@@ -403,6 +404,34 @@ PROPERTIES
                   (is (= 0 code) output)
                   (is (str/includes? output "No error has been found") output))))))))))
 
+(deftest declared-vectors-are-read-under-any-map-properties
+  (let [xs [:get [:var :state] :xs]
+        initial {:xs [false]}
+        machine {:id :probe/described :initial initial :invariants [:probe/law]
+                 :transitions {:probe/stay {:state-domain [initial] :input-domain [true]
+                                            :guard [:in false xs] :updates {}}}}
+        laws {:probe/law {:kind :invariant :expression [:<= [:count xs] 1]}}
+        vector-type [:vector {:max 1} :boolean]
+        render #(tla/render machine laws %)
+        plain (render [:map {:closed true} [:xs vector-type]])]
+    (is (= :rendered (:status plain)) (pr-str plain))
+    (is (= plain (render [:map {:closed true :description "d"} [:xs vector-type]])))
+    (is (= plain (render [:map {:title "t" :closed true} [:xs {:description "d"} vector-type]])))
+    (testing "a field that is not declared a vector stays unknown"
+      (is (= :unsupported-membership-source
+             (:reason (render [:map {:closed true :description "d"}
+                               [:xs [:enum [false] [true]]]])))))
+    (testing "the fields of a :multi state are not read"
+      (let [tagged (assoc initial :k :a)]
+        (is (= :unsupported-membership-source
+               (:reason (tla/render
+                         (-> machine
+                             (assoc :initial tagged)
+                             (assoc-in [:transitions :probe/stay :state-domain] [tagged]))
+                         laws
+                         [:multi {:dispatch :k}
+                          [:a [:map {:closed true} [:k [:= :a]] [:xs vector-type]]]]))))))))
+
 (deftest a-tla-refusal-is-visible-in-the-proof-bundle-and-gate
   (with-temp-dir
     (fn [dir]
@@ -476,6 +505,144 @@ PROPERTIES
           (fn [load-class]
             (run-sany load-class dir module)
             (run-tlc load-class dir module config)))))))
+
+(deftest ^:integration string-count-refuses-the-machine
+  (let [n [:get [:var :state] :n]
+        s [:get [:var :state] :s]
+        law [:or [:= n 0] [:< [:count s] 9]]
+        initial {:n 0 :s "a"}
+        states (for [i [0 1] text ["a" "b"]] {:n i :s text})
+        machine {:id :probe/count-string :initial initial :invariants [:probe/law]
+                 :transitions {:probe/flip {:state-domain states :input-domain [true]
+                                            :guard true :updates {:n [:- 1 n]}}}}
+        rendered (tla/render machine {:probe/law {:kind :invariant :expression law}}
+                             [:map {:closed true} [:n [:int {:min 0 :max 1}]]
+                              [:s [:enum "a" "b"]]])]
+    (is (= :not-a-collection
+           (:hive-domain/fault (expr/evaluate law {:state (assoc initial :n 1)}))))
+    (is (= {:status :unsupported :reason :unsupported-count-source
+            :operator :count :source s :part :law :law :probe/law}
+           (select-keys rendered [:status :reason :operator :source :part :law])))
+    (is (not (contains? rendered :tla))
+        (when (and (tla-tools?) (= :rendered (:status rendered)))
+          (pr-str (select-keys (check-with-tlc rendered) [:code :output]))))))
+
+(deftest ^:integration a-negated-needle-gets-the-evaluators-verdict
+  (let [n [:get [:var :state] :n]
+        not-b [:not [:get [:var :state] :b]]
+        none [:get [:var :state] :none]
+        both [:get [:var :state] :both]
+        initial {:n 0 :b true :none [] :both [true false]}
+        states [initial (assoc initial :n 1)]
+        schema [:map {:closed true} [:n [:int {:min 0 :max 1}]] [:b :boolean]
+                [:none [:vector {:max 1} :boolean]] [:both [:vector {:max 2} :boolean]]]
+        machine {:id :probe/negated-needle :initial initial :invariants [:probe/law]
+                 :transitions {:probe/flip {:state-domain states :input-domain [true]
+                                            :guard true :updates {:n [:- 1 n]}}}}
+        at-1 (fn [law] [:or [:= n 0] law])]
+    (doseq [[holds? law]
+            [[false [:in not-b none]]
+             [false [:in not-b [:literal #{}]]]
+             [false [:not [:in not-b both]]]
+             [false [:not [:in not-b [:literal #{true false}]]]]
+             [false (at-1 [:in not-b none])]
+             [false (at-1 [:in not-b [:literal #{}]])]
+             [false (at-1 [:not [:in not-b both]])]
+             [false (at-1 [:not [:in not-b [:literal #{true false}]]])]
+             [true [:in not-b both]]
+             [true (at-1 [:not [:in not-b none]])]
+             [true [:in not-b [:literal #{false}]]]]]
+      (testing (pr-str law)
+        (let [rendered (tla/render machine {:probe/law {:kind :invariant :expression law}} schema)]
+          (is (= holds? (every? #(true? (expr/evaluate law {:state %})) states)))
+          (is (= :rendered (:status rendered)) (pr-str rendered))
+          (when (and (tla-tools?) (= :rendered (:status rendered)))
+            (let [{:keys [code output]} (check-with-tlc rendered)]
+              (if holds?
+                (is (and (= 0 code) (str/includes? output "No error has been found")) output)
+                (is (and (not= 0 code)
+                         (str/includes? output "Invariant_probe_law is violated"))
+                    output)))))))))
+
+(deftest ^:integration a-negated-operand-of-a-comparison-never-passes-a-false-law
+  ;; The evaluator reads `not` of a string as false; TLC has no value for it.
+  (let [n [:get [:var :state] :n]
+        s [:get [:var :state] :s]
+        initial {:n 0 :s "a"}
+        law [:or [:= n 0] [:= [:not s] "b"]]
+        machine {:id :probe/negated-operand :initial initial :invariants [:probe/law]
+                 :transitions {:probe/flip {:state-domain [initial (assoc initial :n 1)]
+                                            :input-domain [true] :guard true
+                                            :updates {:n [:- 1 n]}}}}
+        rendered (tla/render machine {:probe/law {:kind :invariant :expression law}}
+                             [:map {:closed true} [:n [:int {:min 0 :max 1}]] [:s [:enum "a" "b"]]])]
+    (is (false? (expr/evaluate law {:state (assoc initial :n 1)})))
+    (is (= :rendered (:status rendered)) (pr-str rendered))
+    (when (and (tla-tools?) (= :rendered (:status rendered)))
+      (let [{:keys [code output]} (check-with-tlc rendered)]
+        (is (not= 0 code) output)
+        (is (not (str/includes? output "No error has been found")) output)))))
+
+(deftest ^:integration a-quotient-of-a-negative-state-gets-the-evaluators-verdict
+  (let [n [:get [:var :state] :n]
+        half [:quot n 2]
+        states [{:n 0} {:n -3}]
+        machine {:id :probe/quotient :initial (first states)
+                 :transitions {:probe/flip {:state-domain states :input-domain [true]
+                                            :guard [:<= half 0]
+                                            :updates {:n [:- -3 n]}}}}
+        schema [:map {:closed true} [:n [:int {:min -3 :max 0}]]]
+        verdict (fn [kind law]
+                  (let [listed (if (= :invariant kind) :invariants :liveness)
+                        rendered (tla/render (assoc machine listed [:probe/law])
+                                             {:probe/law {:kind kind :expression law}} schema)]
+                    (is (= :rendered (:status rendered)) (pr-str rendered))
+                    (let [{:keys [code output]} (check-with-tlc rendered)]
+                      (cond (str/includes? output "No error has been found") [:holds code]
+                            (str/includes? output "Invariant_probe_law is violated") :violated
+                            (str/includes? output "Temporal propert") :violated
+                            :else output))))]
+    (is (= [0 -1] (mapv #(expr/evaluate half {:state %}) states)))
+    (if (tla-tools?)
+      (do (is (= [:holds 0] (verdict :invariant [:>= half -1])))
+          (is (= :violated (verdict :invariant [:not= half -1])))
+          (is (= [:holds 0] (verdict :liveness [:= half -1])))
+          (is (= :violated (verdict :liveness [:= half -2]))))
+      (println "SKIP quotient TLC integration: tla2tools not on the classpath; add :test-tla."))))
+
+(deftest ^:integration nested-quantifier-source-checks-with-tlc
+  (let [source [:if [:some [:y 0 2] [:= [:var :y] 1]] [:literal [1]] [:literal [2]]]
+        reads-x [:= [:var :x] 1]]
+    (doseq [body [reads-x [:some [:z 0 1] reads-x]]]
+      (let [law [:every [:x source] body]
+            rendered (render-fixture (assoc-in fixture [:laws :counter/stays-ready :assert] law))]
+        (is (true? (expr/evaluate law {})))
+        (is (= :rendered (:status rendered)) (pr-str rendered))
+        (when (and (tla-tools?) (= :rendered (:status rendered)))
+          (let [{:keys [code output]} (check-with-tlc rendered)]
+            (is (= 0 code) output)
+            (is (str/includes? output "No error has been found") output)))))))
+
+(deftest ^:integration sequences-import-names-do-not-collide
+  (doseq [field [:ok :Seq :Len :Append :Head :Tail :SubSeq :SelectSeq]]
+    (let [initial {field true}
+          machine {:id (if (= :ok field) :probe/sequences :probe/fields)
+                   :initial initial :invariants [:probe/law]
+                   :transitions {:probe/stay {:state-domain [initial] :input-domain [true]
+                                              :guard true :updates {}}}}
+          laws {:probe/law {:kind :invariant :expression [:= [:count [:literal [false]]] 1]}}
+          schema [:map {:closed true} [field :boolean]]
+          rendered (tla/render machine laws schema)]
+      (if (= :ok field)
+        (do (is (= :rendered (:status rendered)) (pr-str rendered))
+            (is (= "Machine_Sequences" (:name rendered)))
+            (when (and (tla-tools?) (= "Machine_Sequences" (:name rendered)))
+              (let [{:keys [code output]} (check-with-tlc rendered)]
+                (is (= 0 code) output))))
+        (do (is (= {:status :unsupported :reason :invalid-field-identifiers :names [(name field)]}
+                   (select-keys rendered [:status :reason :names])) (name field))
+            (is (= :rendered (:status (tla/render (dissoc machine :invariants) {} schema)))
+                (str field " is legal without EXTENDS Sequences")))))))
 
 (deftest ^:integration an-enabled-domain-exit-is-a-tlc-invariant-violation
   ;; Same defect class as the recife emitter's hive-domain-stays-in-domain:

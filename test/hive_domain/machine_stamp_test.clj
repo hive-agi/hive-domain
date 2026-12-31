@@ -96,8 +96,10 @@
   (with-evidence-file
     (bundle-for @small)
     (fn [path]
-      (define! 'ProbeOwn @small {:evidence-file path :on-stale :error})
+      ;; ProbeOwn last: both machines bind t0 and t1 in this namespace, and
+      ;; only the machine defined last works through them.
       (define! 'ProbeOther @wide nil)
+      (define! 'ProbeOwn @small {:evidence-file path :on-stale :error})
       (let [own (generated '->ProbeOwn)
             other (generated '->ProbeOther)
             hand-made (assoc (machine/proof-stamp @small (bundle-for @small)) :declaration-hash "sha256:none")]
@@ -179,6 +181,59 @@
           (is (= :stale (currency (generated sym))) (str sym))
           (alter-meta! (generated sym) assoc :hive/proof reference)
           (is (= :missing (currency (generated sym))) (str sym " with the old reference")))))))
+
+(deftest a-machine-whose-methods-another-machine-took-no-longer-reads-current
+  ;; Two machines of one namespace with the same transition ids: the second
+  ;; rebinds t0 and t1, so no record of the first can take a step any more.
+  (with-evidence-file
+    (bundle-for @small)
+    (fn [path]
+      (let [current {:evidence-file path :on-stale :error}
+            currencies (fn [record] (set (map (comp currency generated) (layer-syms record))))
+            own '[ShareFirstTransitions ->ShareFirst map->ShareFirst initial-ShareFirst]]
+        (define! 'ShareFirst @small current)
+        (is (= #{:current} (currencies "ShareFirst")))
+        (define! 'ShareSecond @small current)
+        (is (thrown? IllegalArgumentException
+                     ((generated 't0) ((generated 'initial-ShareFirst)) 0)))
+        (is (= #{:current} (currencies "ShareSecond")))
+        (doseq [sym own]
+          (is (= :missing (currency (generated sym))) (str sym)))
+        (testing "defined again, the first is the one that works"
+          (define! 'ShareFirst @small current)
+          (is (= #{:current} (currencies "ShareFirst")))
+          (is (= :missing (currency (generated '->ShareSecond)))))))))
+
+(deftest what-is-left-of-a-replaced-machine-no-longer-reads-current
+  (with-evidence-file
+    (bundle-for @small)
+    (fn [path]
+      (let [current {:evidence-file path :on-stale :error}]
+        (testing "a method the new declaration no longer has"
+          (define! 'ProbeShrunk @small current)
+          (is (= :current (currency (generated 't1))))
+          (define! 'ProbeShrunk (update-in @small [:domain :machines :wide/machine :transitions]
+                                           dissoc :wide/t1)
+            nil)
+          (is (= :missing (currency (generated 't1)))))
+        (testing "the constructor of before, when the same declaration made a new one"
+          (define! 'ProbeGone @small current)
+          (let [old (generated '->ProbeGone)]
+            (is (= :current (currency old)))
+            (ns-unmap test-ns '->ProbeGone)
+            (define! 'ProbeGone @small current)
+            (is (= :current (currency (generated '->ProbeGone))))
+            (is (= :missing (currency old)))))))))
+
+(deftest a-reference-on-anything-but-an-interned-var-reads-missing
+  (define! 'ProbeAnon @small nil)
+  (let [reference (:hive/proof (meta (generated '->ProbeAnon)))
+        anonymous (doto (clojure.lang.Var/create (fn [])) (.setMeta {:hive/proof reference}))]
+    (doseq [value [anonymous
+                   (with-meta [] {:hive/proof reference})
+                   (with-meta 'initial-ProbeAnon {:hive/proof reference})]]
+      (is (= :missing (currency value)) (pr-str (type value))))
+    (is (nil? (machine/layer-stamp 42)) "a value without metadata has no stamp")))
 
 (defn- run-java
   "Run `expr` with clojure.main in a fresh JVM on classpath `cp`, at most 60 s."

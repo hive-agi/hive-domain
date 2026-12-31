@@ -68,7 +68,7 @@
                         (if (= unit found) unit (reduced found))))
           unit args))
 
-(def ^:private comparisons {:< < :<= <= :> > :>= >= :+ +})
+(def ^:private comparisons {:< < :<= <= :> > :>= >= :+ + :- -})
 
 (defn value
   "The value of `expression` in `env`; `::fault` where it has none, as for a
@@ -126,10 +126,10 @@
 (defn- before-call [x] (keyword (name x)))
 
 (defn state-of
-  "The names `contract` treats as state: those of its frame and those whose old
-   value it reads."
-  [{:keys [frame pre post]}]
-  (into (set frame) (comp (filter old?) (map before-call))
+  "The names `contract` treats as state: those of its frame, those its effect
+   assigns and those whose old value it reads."
+  [{:keys [frame effect pre post]}]
+  (into (into (set frame) (keys effect)) (comp (filter old?) (map before-call))
         (into (reads pre) (reads post))))
 
 (defn- names-of [{:keys [params pre post] :as contract}]

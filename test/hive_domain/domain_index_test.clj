@@ -21,8 +21,11 @@
 (defn- spec-value [spec] (if (fn? spec) (spec) spec))
 
 (def ^:private refused-by-check
-  "Examples whose defect is a reachable domain exit: `check` refuses them."
-  #{:caixa-defective :parcela-defective})
+  "The examples `check` refuses, with how each is compiled: two have a reachable
+   domain exit, one a step that breaks a law."
+  {:caixa-defective refused/exits-only
+   :parcela-defective refused/exits-only
+   :parcela-stale-row refused/step-breaks-only})
 
 (def ^:private example-machines
   "[label compiled-machine] for every example machine that has transitions."
@@ -32,7 +35,7 @@
                              [:parcela-stale-row parcela/stale-row-spec]
                              [:outbound outbound/spec] [:outbound-defective outbound/defective-spec]
                              [:bazaar bazaar/spec]]
-               :let [compile (if (refused-by-check label) refused/exits-only domain/compile-domain)]
+               :let [compile (get refused-by-check label domain/compile-domain)]
                [machine-id machine] (:machines (compile (spec-value spec)))
                :when (seq (:transitions machine))]
            [[label machine-id] machine]))))

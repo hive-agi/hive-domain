@@ -205,7 +205,9 @@
         go (get-in compiled [:machines :scope/m :transitions :scope/go])
         next-state (transition/step go {:n 0} 1)
         dir (.toFile (java.nio.file.Files/createTempDirectory "scope-proof" (make-array java.nio.file.attribute.FileAttribute 0)))]
-    (is (:valid? (domain/check spec)))
+    (is (= [[:reachable-violates-invariant {:n 1}]]
+           (map (juxt :reason :state) (:errors (domain/check spec))))
+        "the false invariant is the only thing wrong with the spec")
     (is (= {:n 1} next-state))
     (is (false? (expr/evaluate invariant {:state next-state})))
     (try
@@ -376,6 +378,24 @@
             faults; the text is still rendered"
     (is (= "(<<1, 2>>)[5 + 1]"
            (tla/expression [:nth [:literal [1 2]] 5] {})))))
+
+(deftest tla-count-requires-a-known-sequence
+  (let [input-xs [:get [:var :input] :xs]
+        state-xs [:get [:var :state] :xs]]
+    (doseq [[source input] [[[:literal "abc"] {}]
+                            [[:literal :abc] {}]
+                            [input-xs {:xs "abc"}]
+                            [state-xs {}]
+                            [[:literal #{1}] {}]
+                            [[:if true [:literal [1]] [:literal "abc"]] {}]]]
+      (is (= {:status :unsupported :reason :unsupported-count-source
+              :operator :count :source source}
+             (tla/expression [:count source] input))))
+    (is (= "Len(<<1>>)" (tla/expression [:count input-xs] {:xs [1]})))
+    (is (= "Len(xs)" (tla/expression [:count state-xs] {} {:state-sequences #{:xs}})))
+    (is (= "Len((IF TRUE THEN <<1>> ELSE <<>>))"
+           (tla/expression [:count [:if true [:literal [1]] [:literal []]]] {})))
+    (is (= :unsupported-literal (:reason (tla/expression [:count [:literal [nil]]] {}))))))
 
 ;; ------------------------------------------- parity with the Clojure lowering
 
@@ -645,7 +665,8 @@
               :laws laws :machines {} :operations {}}
         artifact {:domain (domain/normalize spec) :laws laws :machines {}}
         bundle (evidence/bundle artifact {:module "prefix" :tests tests})
-        opts {:values values :domain spec :bundle bundle :require-stamp :tested}
+        opts {:values values :domain spec :bundle bundle :require-stamp :tested
+              :vars {:xs :example/vector :i :int :sum :int}}
         {:keys [form stamps]} (refine-lower/expansion 'sum-prefix prefix-sum opts)
         f (binding [*ns* (the-ns 'hive-domain.expr-collection-test)] (eval form))]
     (is (m/validate refine/Triple prefix-sum))
@@ -688,6 +709,20 @@
          (:reason (ansatz/lower {:expression [:every [:x [:literal [1]]] [:var :x]]}))))
   (is (= :unsupported-literal (:reason (tla/expression [:literal [nil]] {}))))
   (is (= [[:xs]] (expr/read-paths [:every [:k [:var :xs]] [:= [:var :k] [:count [:var :xs]]]]))))
+
+(deftest an-element-type-given-by-name-is-followed
+  (let [errors (fn [literal]
+                 (second (check-machine/infer
+                          (assoc (check-machine/environment
+                                  {:el/small {:schema [:int {:min 0 :max 1}]}
+                                   :el/state {:schema [:map {:closed true}
+                                                       [:xs [:vector {:max 1} :el/small]]]}}
+                                  {:state :el/state})
+                                 :closed? true)
+                          [:every [:e [:get [:var :state] :xs]] [:not= [:var :e] literal]])))]
+    (is (= [] (errors 7)))
+    (is (= [{:reason :type-mismatch :expected :int :found :enum}]
+           (mapv #(dissoc % :expression) (errors :a))))))
 
 (def walk-declaration
   (let [v [:get [:var :state] :v] i [:get [:var :state] :i]]

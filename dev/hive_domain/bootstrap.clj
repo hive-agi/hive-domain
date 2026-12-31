@@ -45,12 +45,12 @@
 (defn obligations
   "Every side condition of decision d as a kernel obligation."
   [{:keys [domain vars triple]}]
-  (refine/obligations {:types (:types (domain/normalize domain)) :vars vars} triple))
+  (refine/all-obligations {:types (:types (domain/normalize domain)) :vars vars} triple))
 
 (defn options
   "Expansion at :proven with the committed bundle and the full finite product."
-  [{:keys [id domain values]}]
-  {:domain domain :values values :bundle (read-bundle id) :require-stamp :proven
+  [{:keys [id domain values vars]}]
+  {:domain domain :vars vars :values values :bundle (read-bundle id) :require-stamp :proven
    :rules-proof {:rule-table-hash (lower/rule-table-hash)
                  :certificate lower/rules-certificate}})
 
@@ -86,21 +86,24 @@
   "Prove and persist every decision's bundle with backend. Return result counts."
   [backend]
   (mapv
-    (fn [id]
-      (let [{:keys [domain] :as d} (decision id)
-            obs (obligations d)
-            results (into (sorted-map) (map (fn [[oid o]] [oid (proof/attempt backend o)])) obs)
-            open (into {} (remove (comp #{:proven} :status val)) results)]
-        (when (seq open)
-          (throw (ex-info "Bootstrap obligations remain open" {:decision id :open open})))
-        (let [laws (into {} (map (fn [oid] [oid {:kind :refinement :params {} :assert true}]))
-                         (keys obs))
-              bundle (evidence/bundle {:domain (domain/normalize domain) :laws laws
-                                       :machines {} :proofs results}
-                                      {:module (str "bootstrap-" (name id))})]
-          (evidence/write! (str "dev-resources/" (bundle-resource id)) bundle)
-          {:decision id :certificates (count (:certificates bundle))})))
-    (sort (keys (trees)))))
+   (fn [id]
+     (let [{:keys [domain] :as d} (decision id)
+           obs (obligations d)
+           artifact {:machines {:bootstrap {:ansatz {:obligations obs}}}}
+           proved (proof/prove! artifact backend)
+           index (proof/certificate-index proved)
+           open (apply dissoc (:proofs proved) (keys index))]
+       (when (seq open)
+         (throw (ex-info "Bootstrap obligations remain open" {:decision id :open open})))
+       (let [base (evidence/bundle {:domain (domain/normalize domain)}
+                                   {:module (str "bootstrap-" (name id))})
+             bundle (assoc base :certificates index
+                           :laws (into (sorted-map)
+                                       (map (fn [oid] [oid {:kind :refinement :status :proven :certificate oid}]))
+                                       (keys obs)))]
+         (evidence/write! (str "dev-resources/" (bundle-resource id)) bundle)
+         {:decision id :certificates (count index)})))
+   (sort (keys (trees)))))
 
 (defn check-certificates
   "Re-state current obligations and re-check every committed artifact, no proof search."

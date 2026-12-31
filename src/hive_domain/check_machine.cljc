@@ -23,7 +23,10 @@
             [hive-domain.declared :as declared]
             [hive-domain.expr.collection :as collection]
             [hive-domain.premise :as premise]
-            [hive-domain.law-parameter :as law-parameter]))
+            [hive-domain.law-parameter :as law-parameter]
+            [hive-domain.step-law :as step-law]
+            [hive-domain.check-machine.declared-value :as declared-value]
+            [hive-domain.check-machine.reached-law :as reached-law]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -33,12 +36,19 @@
   #{:unknown-field :type-mismatch :guard-not-boolean :update-unknown-field
     :update-outside-type :initial-outside-type :initial-violates-invariant
     :initial-not-in-domain :input-domain-outside-type :state-domain-outside-type
-    :liveness-names-invariant :law-premise-narrower-than-guard
+    :liveness-names-invariant :law-premise-narrower-than-guard :law-not-evaluable
     :transition-dead :unknown-type :unknown-input :unknown-variable
     :terminal-not-boolean :enabled-transition-leaves-finite-state-domain
     :terminal-covers-every-state :check-raised-error :next-state-outside-type
     :law-parameter-ambiguous :law-param-type-differs :law-parameter-shared
-    :transition-state-differs})
+    :transition-state-differs :law-kind-mismatch :list-not-vector :float-not-double
+    :reachable-violates-invariant :step-violates-law :law-not-decided})
+
+(def listed-kinds
+  "The kinds of law a machine may list, by the list. A `:relation` law speaks of
+   one call or one step, not of the states of a machine, and is in neither."
+  {:invariants #{:invariant}
+   :liveness #{:liveness :leads-to :always-eventually}})
 
 (def Violation
   "One refusal: `:subject` is the vector `[machine-id kind id ...]`, `:reason`
@@ -91,23 +101,20 @@
     (every? boolean? members) {:kind :boolean}
     :else {:kind :any}))
 
-(defn- index-of
-  "`{type-id neutral-type}` of a domain's types."
-  [types]
-  (into {} (map (fn [[type-id definition]] [type-id (adapter/raise (:schema definition))]))
-        types))
-
 (defn- schema-type
   "Keep a vector's declared length bound and element sort for collection
-   operations. Other schemas use the neutral expression type as before."
+   operations. Other schemas use the neutral expression type as before. A
+   reference is followed in the forms (`resolved`), so only the type asked for
+   is raised, never every type of the domain."
   [types form]
-  (if-let [form (resolved types form)]
-    (let [raised (adapter/raise form)
-          kind #(neutral-schema-type/expression-type (index-of types) #{} adapter/lower %)]
-      (if (= :list (:kind raised))
-        {:kind :vector :max (:max raised) :element (kind (:element raised))}
-        (kind raised)))
-    {:kind :any}))
+  (let [raised #(some-> (resolved types %) adapter/raise)
+        kind #(if % (neutral-schema-type/expression-type {} #{} adapter/lower %) {:kind :any})
+        found (raised form)
+        element (:element found)]
+    (if (= :list (:kind found))
+      {:kind :vector :max (:max found)
+       :element (kind (if (= :ref (:kind element)) (raised (:id element)) element))}
+      (kind found))))
 
 (defn- value-type
   "The expression type of a literal value."
@@ -296,20 +303,59 @@
   (filter (fn [[_ law]] (contains? transitions (get-in law [:checked-on :transition])))
           (sort-by key laws)))
 
+(defn- invariant-asserts
+  "What each machine invariant claims (`hive-domain.declared/claim`)."
+  [{:keys [domain machine]}]
+  (into []
+        (comp (keep #(declared/claim (get-in domain [:laws %]))) (map :expression))
+        (:invariants machine)))
+
+(defn- predicate
+  "`hive-domain.expr/compile-predicate` of `expression`, made at the first
+   question. A malformed expression that nothing asks does not throw."
+  [expression]
+  (let [compiled (delay (expr/compile-predicate expression))]
+    (fn [environment] (@compiled environment))))
+
+(defn- kept-states
+  "The elements of `states` at which every machine invariant holds, each
+   invariant validated once, when a state first asks it."
+  [ctx states]
+  (let [keeps (mapv predicate (invariant-asserts ctx))]
+    (filterv (fn [state] (every? #(% {:state state}) keeps)) states)))
+
+(defn- remembering
+  "`f` of one collection, evaluated once per collection OBJECT. Equality is too
+   coarse a key: a list equals a vector with the same elements, yet an
+   expression can read them differently."
+  [f]
+  (let [seen (atom [])]
+    (fn [asked]
+      (if-let [[_ found] (first (filter #(identical? asked (first %)) @seen))]
+        found
+        (let [found (f asked)]
+          (swap! seen conj [asked found])
+          found)))))
+
 (defn context
-  "What every check of machine `machine-id` of the normalized `domain` reads."
+  "What every check of machine `machine-id` of the normalized `domain` reads.
+   `:kept` answers the elements of a vector of states at which every machine
+   invariant holds, evaluating each vector object once. It holds the
+   invariants the context was built with: build a new context for other ones.
+   A context without `:kept` evaluates them at every question."
   [domain machine-id machine]
   (let [types (:types domain)
-        {:keys [values refusal]} (state-derivation domain machine)]
-    {:domain domain
-     :types types
-     :machine-id machine-id
-     :machine machine
-     :options (registry-of types)
-     :transitions (sort-by key (:transitions machine))
-     :checked-laws (machine-laws (:laws domain) (:transitions machine))
-     :states values
-     :domain-refusal refusal}))
+        {:keys [values refusal]} (state-derivation domain machine)
+        ctx {:domain domain
+             :types types
+             :machine-id machine-id
+             :machine machine
+             :options (registry-of types)
+             :transitions (sort-by key (:transitions machine))
+             :checked-laws (machine-laws (:laws domain) (:transitions machine))
+             :states values
+             :domain-refusal refusal}]
+    (assoc ctx :kept (remembering (partial kept-states ctx)))))
 
 (defn- valid?
   "True when `value` conforms to type `type-id`; an unresolvable type is false."
@@ -322,23 +368,15 @@
   (try (me/humanize (m/explain type-id value options))
        (catch #?(:clj Exception :cljs :default) _ :unresolvable-type)))
 
-(defn- invariant-asserts
-  "What each machine invariant claims (`hive-domain.declared/claim`)."
-  [{:keys [domain machine]}]
-  (into []
-        (comp (keep #(declared/claim (get-in domain [:laws %]))) (map :expression))
-        (:invariants machine)))
-
 (declare holds?)
 
 (defn- invariant-states
   "The elements of `states` at which every machine invariant holds. A fault
    (an invariant reading an unbound path) is false, so a state keeps nothing
-   it cannot decide."
-  [ctx states]
-  (let [asserts (invariant-asserts ctx)]
-    (filterv (fn [state] (every? #(holds? % {:state state}) asserts))
-             states)))
+   it cannot decide. The context remembers them (`:kept`); one without
+   `:kept` has them evaluated here."
+  [{:keys [kept] :as ctx} states]
+  (if kept (kept states) (kept-states ctx states)))
 
 ;; --- static checks -----------------------------------------------------------------
 
@@ -490,12 +528,18 @@
       v)))
 
 (defn- reference-violations
-  "A liveness entry naming an invariant law. An undeclared law id is a
-   reference error of `hive-domain.core/check`, reported before this runs."
+  "Every law the machine lists where its kind does not belong (`listed-kinds`).
+   An undeclared law id is a reference error, reported before this runs."
   [{:keys [machine-id machine domain]}]
-  (for [id (:liveness machine)
-        :when (= :invariant (get-in domain [:laws id :kind]))]
-    (violation [machine-id :liveness id] :liveness-names-invariant {:law id})))
+  (for [bucket [:invariants :liveness]
+        id (get machine bucket)
+        :let [kind (get-in domain [:laws id :kind])
+              subject [machine-id bucket id]]
+        :when (and kind (not (contains? (listed-kinds bucket) kind)))]
+    (if (= [:liveness :invariant] [bucket kind])
+      (violation subject :liveness-names-invariant {:law id})
+      (violation subject :law-kind-mismatch
+                 {:law id :actual kind :expected (vec (sort (listed-kinds bucket)))}))))
 
 ;; --- bounded checks ----------------------------------------------------------------
 
@@ -564,10 +608,11 @@
   "`{:state :input :next}` of every pair of `states` x the input domain at
    which `transition`'s guard holds."
   [transition states]
-  (for [state states
-        input (:input-domain transition)
-        :when (holds? (declared/guard transition false) {:state state :input input})]
-    {:state state :input input :next (next-state transition state input)}))
+  (let [enabled? (predicate (declared/guard transition false))]
+    (for [state states
+          input (:input-domain transition)
+          :when (enabled? {:state state :input input})]
+      {:state state :input input :next (next-state transition state input)})))
 
 (defn- in-type?
   [{:keys [machine] :as ctx} step]
@@ -721,19 +766,23 @@
 
 (defn- premise-pairs
   "`{:state :input :premise?}` for each invariant state of `states` and
-   checked input at which the transition's guard holds. A law that declares no
-   premise has one that always holds; a declared nil never does, nor does the
-   premise of a law that cannot be bound at the transition, which the static
-   `:laws` row refuses by name."
+   checked input at which the transition's guard holds, with `:nil-paths` where
+   the premise has no value (`hive-domain.step-law/outcome`). A law that
+   declares no premise has one that always holds; a declared nil never does, nor
+   does the premise of a law that cannot be bound at the transition, which the
+   static `:laws` row refuses by name."
   [{:keys [machine] :as ctx} law states]
   (let [transition (get-in machine [:transitions (get-in law [:checked-on :transition])])
         {bound :law} (law-parameter/at-step law machine transition)
-        premise (if bound (declared/premise bound true) false)]
+        premise (step-law/reader (if bound (declared/premise bound true) false))
+        enabled? (predicate (declared/guard transition false))]
     (for [state (invariant-states ctx states)
           input (checked-inputs transition law)
           :let [environment {:state state :input input}]
-          :when (holds? (declared/guard transition false) environment)]
-      (assoc environment :premise? (holds? premise environment)))))
+          :when (enabled? environment)
+          :let [found (premise environment)]]
+      (cond-> (assoc environment :premise? (= :holds found))
+        (map? found) (merge found)))))
 
 (defn- input-violations
   "A law checked on an input its transition does not take."
@@ -746,21 +795,63 @@
                {:transition transition :input input})))
 
 (defn- premise-units
-  "One unit per law checked on a transition, over that transition's states."
+  "One unit per law checked on a transition, over that transition's states,
+   with the machine's `:reachable` states in order (a delay). When some
+   transition has no finite states the reachable ones are unknown: only the
+   premise of a unit is asked, and a unit whose claim is not is `:partly?`."
   [{:keys [machine-id machine checked-laws] :as ctx}]
-  (for [[id law] checked-laws
-        :let [transition (get-in machine [:transitions (get-in law [:checked-on :transition])])]]
-    {:subject [machine-id :law id :checked-on]
-     :states (transition-states ctx transition)
-     :law law}))
+  (let [finite? (every? :states (transition-units ctx))
+        reachable (delay (if finite? (reachable-order ctx) []))]
+    (for [[id law] checked-laws
+          :let [transition (get-in machine [:transitions (get-in law [:checked-on :transition])])]]
+      {:subject [machine-id :law id :checked-on]
+       :states (transition-states ctx transition)
+       :partly? (and (not finite?) (= :relation (:kind law)))
+       :reachable reachable
+       :law law})))
+
+(defn- valueless-step
+  "The first step the machine takes from a reachable state at which the
+   `:relation` law of a premise unit has no value, as `{:state :input
+   :nil-paths}`, or nil: the steps `hive-domain.certificate` reads the law at."
+  [{:keys [machine]} {:keys [states reachable law]}]
+  (let [transition (assoc (get-in machine [:transitions (get-in law [:checked-on :transition])])
+                          :state-domain states)
+        index (transition/domain-index transition)
+        {bound :law} (law-parameter/at-step law machine transition)
+        {:keys [expression]} (when (and bound (= :relation (:kind law))) (declared/claim bound))]
+    (when (some? expression)
+      (let [claim (step-law/reader expression)]
+        (first (for [state @reachable
+                     input (checked-inputs transition law)
+                     :when (transition/enabled? transition index state input)
+                     :let [step {:state state :input input}
+                           found (claim step)]
+                     :when (map? found)]
+                 (merge step found)))))))
+
+(defn- reached-units
+  "The units of `hive-domain.check-machine.reached-law`, sharing one walk of at
+   most `:exploration-limit` states."
+  [{:keys [machine exploration-limit] :as ctx}]
+  (let [transitions (checked-transitions ctx)]
+    (reached-law/units
+     ctx transitions
+     (when (every? #(some? (:state-domain %)) (vals transitions))
+       (delay (deadlock/reachable (assoc machine :transitions transitions)
+                                  (or exploration-limit deadlock/exploration-limit)))))))
 
 (defn- premise-violation
-  "The violation of one law checked on a transition, or nil."
-  [ctx {:keys [subject states law]}]
-  (when-let [gap (first (remove :premise? (premise-pairs ctx law states)))]
-    (violation subject :law-premise-narrower-than-guard
-               {:transition (get-in law [:checked-on :transition])
-                :state (:state gap) :input (:input gap)})))
+  "The violation of one law checked on a transition, or nil: a premise that does
+   not cover the guard, or a law that has no value at a step
+   (`:law-not-evaluable`, with the `:nil-paths` it reads there)."
+  [ctx {:keys [subject states law] :as unit}]
+  (when-let [gap (or (first (remove :premise? (premise-pairs ctx law states)))
+                     (valueless-step ctx unit))]
+    (violation subject
+               (if (contains? gap :nil-paths) :law-not-evaluable :law-premise-narrower-than-guard)
+               (assoc (select-keys gap [:state :input :nil-paths])
+                      :transition (get-in law [:checked-on :transition])))))
 
 ;; --- the table -------------------------------------------------------------------
 
@@ -789,11 +880,14 @@
    {:id :domains :stage :values :violations domain-violations}
    {:id :initial :stage :values :violations initial-violations}
    {:id :checked-inputs :stage :values :violations input-violations}
+   {:id :lists :stage :values :violations declared-value/list-violations}
+   {:id :floats :stage :values :violations declared-value/float-violations}
    {:id :initial-in-domain :stage :steps :units initial-units :check initial-domain-violation}
    {:id :dead-transitions :stage :steps :units transition-units :check dead-violation}
    {:id :domain-exits :stage :steps :units exit-units :check exit-violation}
    {:id :law-premises :stage :steps :units premise-units :check premise-violation}
-   {:id :terminal-coverage :stage :steps :units terminal-units :check terminal-coverage-violation}])
+   {:id :terminal-coverage :stage :steps :units terminal-units :check terminal-coverage-violation}
+   {:id :reached-laws :stage :steps :units reached-units :check reached-law/violation}])
 
 (def next-in-state-type
   "The strict row: every enabled step from a reachable or invariant state
@@ -938,12 +1032,13 @@
         table))
 
 (defn- skipped-units
-  "`{:check :subject}` of every unit of `table` that has no finite states."
+  "`{:check :subject}` of every unit of `table` that has no finite states, or
+   of which only a part was asked (`:partly?`)."
   [table ctx]
   (for [{:keys [id units]} table
         :when units
         unit (units ctx)
-        :when (nil? (:states unit))]
+        :when (or (nil? (:states unit)) (:partly? unit))]
     {:check id :subject (:subject unit)}))
 
 (defn- context-violations
@@ -960,11 +1055,15 @@
 (defn violations
   "Every Violation of every machine of the normalized, structurally valid
    `domain`, in a deterministic order, under the check `table` (default
-   `checks`). A table outside `CheckRow` throws (`checked-table`)."
+   `checks`). A table outside `CheckRow` throws (`checked-table`). The laws are
+   asked at `limit` reachable states at most (default
+   `hive-domain.deadlock/exploration-limit`)."
   ([domain] (violations domain checks))
-  ([domain table]
+  ([domain table] (violations domain table deadlock/exploration-limit))
+  ([domain table limit]
    (let [table (checked-table table)]
-     (into [] (mapcat #(context-violations table %)) (contexts domain)))))
+     (into [] (mapcat #(context-violations table (assoc % :exploration-limit limit)))
+           (contexts domain)))))
 
 ;; --- reports (data, never refusals) ------------------------------------------------
 
@@ -1032,4 +1131,5 @@
            (contexts domain)))))
 
 (m/=> violations [:function [:=> [:cat :map] [:vector Violation]]
-                  [:=> [:cat :map [:sequential :map]] [:vector Violation]]])
+                  [:=> [:cat :map [:sequential :map]] [:vector Violation]]
+                  [:=> [:cat :map [:sequential :map] pos-int?] [:vector Violation]]])

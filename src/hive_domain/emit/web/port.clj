@@ -54,3 +54,11 @@
   [emitter-id why context]
   (throw (ex-info (str "The emitter " emitter-id " refuses: " why)
                   (assoc context :status :unsupported :reason why :emitter emitter-id))))
+
+(defn answered
+  "What `f` answers, a refusal thrown inside it as data. Any other exception is a
+   fault and is rethrown."
+  [f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo e
+         (if (= :unsupported (:status (ex-data e))) (ex-data e) (throw e)))))

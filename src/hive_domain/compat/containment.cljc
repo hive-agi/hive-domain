@@ -45,12 +45,13 @@
       form)))
 
 (def ^:private named-forms
-  "Forms read by their name alone."
+  "Forms read as they stand."
   (merge (zipmap [:int 'int? int?] (repeat {:kind :int}))
          (zipmap [:nat-int 'nat-int? nat-int?] (repeat {:kind :int :min 0}))
          (zipmap [:pos-int 'pos-int? pos-int?] (repeat {:kind :int :min 1}))
          (zipmap [:boolean 'boolean? boolean?]
-                 (repeat {:kind :members :members [false true]}))))
+                 (repeat {:kind :members :members [false true]}))
+         {[:map] (adapter/raise :map)}))
 
 (defn- unreadable?
   "True when what stands behind the head of a vector form changes its meaning:
@@ -228,3 +229,10 @@
    reads the value. See the namespace docstring for the answer."
   [[sub a] [super b] at]
   (gap* {:sub sub :super super :above #{}} a b at))
+
+(defn recursive?
+  "True when `form` names a type of `table` that names itself, directly or
+   through others: `gap` compares two of those only by their form."
+  [table form]
+  (boolean (some #(contains? (named-types table (get-in table [% :schema])) %)
+                 (named-types table form))))

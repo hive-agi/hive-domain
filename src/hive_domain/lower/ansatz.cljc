@@ -30,7 +30,8 @@
   (:require [clojure.string :as str]
             [hive-domain.expr :as expr]
             [hive-domain.lower.cases :as cases]
-            [malli.core :as m]))
+            [malli.core :as m]
+            [hive-domain.lower.boolterm :as boolterm]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -404,17 +405,31 @@
       (refuse :non-binary-comparison {:operator op :arity (count args)})
       (encoded-equality args environment))))
 
+(defn- boolean-comparison
+  "`=` / `not=` over operands of which one is a Boolean-valued operator
+   application (`[:not x]`, `[:or a b]`, ...): the proposition the equality
+   states, or nil when no operand is such an application."
+  [op args environment]
+  (when (some boolterm/proposition-application? args)
+    (if (not= 2 (count args))
+      (refuse :non-binary-comparison {:operator op :arity (count args)})
+      ((if (= op :=) boolterm/equality boolterm/inequality)
+       args #(proposition % environment)))))
+
 (defn- equality-proposition
-  "`[:= a b]`: an encoded comparison, a static decision, or `(= Int a b)`."
+  "`[:= a b]`: a Boolean-valued comparison, an encoded comparison, a static
+   decision, or `(= Int a b)`."
   [[op & args] environment]
-  (or (encoded-comparison op args environment)
+  (or (boolean-comparison op args environment)
+      (encoded-comparison op args environment)
       (statically-decided op args)
       (comparison '= args environment)))
 
 (defn- inequality-proposition
   "`[:not= a b]`: the negation of what `equality-proposition` states."
   [[op & args] environment]
-  (or (some-> (encoded-comparison op args environment) negated)
+  (or (boolean-comparison :not= args environment)
+      (some-> (encoded-comparison op args environment) negated)
       (statically-decided op args)
       (negated (comparison '= args environment))))
 
@@ -431,12 +446,22 @@
       (refuse :non-integer-literal {:value (first (remove integer? members))})
       :else (disjunction lowered (seq members)))))
 
+(defn- boolean-membership
+  "`[:in value members]` where `value` is a Boolean-valued operator
+   application: the proposition `value` is one of the Boolean `members`, or
+   nil when `value` is not such an application."
+  [value collection environment]
+  (when (boolterm/proposition-application? value)
+    (boolterm/membership value (literal-value collection)
+                         #(proposition % environment))))
+
 (defn- membership-proposition
-  "`[:in t members]`: a static decision, an encoded membership, or a
-   disjunction over integer members."
+  "`[:in t members]`: a static decision, a Boolean-valued membership, an
+   encoded membership, or a disjunction over integer members."
   [[op value collection :as expression] environment]
   (let [encoded (encoding-of value environment)]
     (or (statically-decided op (rest expression))
+        (boolean-membership value collection environment)
         (if encoded
           (encoded-membership encoded collection)
           (integer-membership value collection environment)))))

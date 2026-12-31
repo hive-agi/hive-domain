@@ -147,4 +147,7 @@
 
 (deftest the-deprecation-line-is-nil-without-fields
   (is (nil? (proto/deprecation-line [])))
-  (is (string? (proto/deprecation-line ["rv.v1.M.a"]))))
+  (testing "it promises the refusal for a later version and names no number"
+    (let [line (proto/deprecation-line ["M.a"])]
+      (is (str/ends-with? line "a later version refuses domain_schema."))
+      (is (nil? (re-find #"\d+\.\d+" line))))))

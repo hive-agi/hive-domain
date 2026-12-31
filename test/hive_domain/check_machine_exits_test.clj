@@ -58,7 +58,9 @@
                   (catch clojure.lang.ExceptionInfo e
                     (mapv (juxt :subject :reason) (:errors (ex-data e)))))))))
   (testing "a domain enumerated from the state type is held to the same rule"
-    (is (= [exit] (refusals (update-in leaving machine dissoc :state-domain)))))
+    (is (= [exit [[:m/machine :invariants :m/low] :reachable-violates-invariant]]
+           (refusals (update-in leaving machine dissoc :state-domain)))
+        "the type admits level 2, so there the invariant is broken as well"))
   (testing "a guard that stops at the edge of the domain keeps the machine valid"
     (is (nil? (refusals (assoc-in leaving (conj bump :guard) [:< level 1]))))))
 

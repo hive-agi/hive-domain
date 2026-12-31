@@ -13,7 +13,8 @@
  *   "counter/bump"  bump, input BumpInput
  *   "counter/close"  close, input BumpInput
  * For a transition t, tRefusal answers the refusal or null, and tEnabled a
- * boolean. Those two and the invariants expect values of their types.
+ * boolean, false for a state or an input outside its type. tRefusal and the
+ * invariants expect values of their types.
  *
  * Every number is an integer within the limits stated at its type. Round what a
  * browser measures before it goes in: 1.5 is out of every type.
@@ -197,13 +198,13 @@ export function bumpRefusal(state_, input_) {
 }
 
 /**
- * True when the guard of :counter/bump holds.
+ * True when the guard of :counter/bump holds. False for a value outside its type.
  * @param {State} state_
  * @param {BumpInput} input_
  * @returns {boolean}
  */
 export function bumpEnabled(state_, input_) {
-  return bumpRefusal(state_, input_) === null;
+  return validateState(state_) === null && validateBumpInput(input_) === null && bumpRefusal(state_, input_) === null;
 }
 
 /**
@@ -238,13 +239,13 @@ export function closeRefusal(state_, input_) {
 }
 
 /**
- * True when the guard of :counter/close holds.
+ * True when the guard of :counter/close holds. False for a value outside its type.
  * @param {State} state_
  * @param {BumpInput} input_
  * @returns {boolean}
  */
 export function closeEnabled(state_, input_) {
-  return closeRefusal(state_, input_) === null;
+  return validateState(state_) === null && validateBumpInput(input_) === null && closeRefusal(state_, input_) === null;
 }
 
 /**

@@ -118,6 +118,26 @@
     (binary (into [(first expression)] (map unchained) (rest expression)))
     expression))
 
+(def ^:private proposition-operators
+  "Operators whose application denotes a proposition (a Boolean value)."
+  #{:= :not= :< :<= :> :>= :and :or :not :implies :in})
+
+(defn- proposition-operand?
+  [x]
+  (and (vector? x) (contains? proposition-operators (first x))))
+
+(declare proposition)
+
+(defn- operands-rewritten
+  "A comparison with each proposition-sorted operand rewritten as a
+   proposition, so a conditional term inside it is split before the Ansatz
+   lowering reads it; anything else unchanged."
+  [[op & args :as expression]]
+  (if (some proposition-operand? args)
+    (into [op] (map (fn [a] (if (proposition-operand? a) (proposition a) a))
+                    args))
+    expression))
+
 (defmulti ^:private rewrite
   "One rewriting step on a proposition by its operator."
   operator)
@@ -133,7 +153,8 @@
 
 (doseq [op (conj comparisons :not= :in)]
   (defmethod rewrite op [expression]
-    (let [chained (chain expression)]
+    (let [expression (operands-rewritten expression)
+          chained (chain expression)]
       (if (= chained expression)
         (or (atom-split expression) expression)
         (proposition chained)))))

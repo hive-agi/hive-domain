@@ -15,7 +15,7 @@
             [hive-domain.core.type :as t]
             [hive-domain.proto.type :as ptype]
             [hive-domain.proto.validate :as validate]
-            [hive-domain.glue :as glue])
+            [hive-domain.emit.glue :as emit-glue])
   (:import [com.google.protobuf
             DescriptorProtos$DescriptorProto
             DescriptorProtos$EnumDescriptorProto
@@ -621,7 +621,7 @@
          (str/join ", " fields)
          ". Write the constraint as a buf.validate rule in the .proto, or as an"
          " :overrides entry in domain-gen.edn for what only Clojure can say;"
-         " the next minor release (0.5.0) refuses domain_schema.")))
+         " a later version refuses domain_schema.")))
 
 (defn- report-deprecations!
   "`facts` unchanged, once the `domain_schema` deprecation is printed to
@@ -882,6 +882,21 @@
   (with-open [reader (io/reader (.getInputStream process))]
     (slurp reader)))
 
+(defn- protoc-warning?
+  "True when `line` of protoc's output is a warning, in either of its forms."
+  [line]
+  (or (str/includes? line ": warning: ")
+      (str/starts-with? line "[libprotobuf WARNING ")))
+
+(defn- protoc-failure
+  "The message for a protoc that failed with `output`: its first line that is
+   not a warning, else its first line."
+  [output]
+  (let [lines (remove str/blank? (str/split-lines output))
+        line (or (first (remove protoc-warning? lines))
+                 (first lines))]
+    (cond-> "protoc failed" line (str ": " (str/trim line)))))
+
 (defn- protoc-descriptor!
   [config]
   (let [project (canonical-file (io/file ".") (or (:project-dir config) "."))
@@ -916,7 +931,7 @@
             output (process-output process)
             exit (.waitFor process)]
         (when-not (zero? exit)
-          (throw (ex-info "protoc failed"
+          (throw (ex-info (protoc-failure output)
                           {:error :hive-domain.proto/protoc
                            :exit exit
                            :command command
@@ -977,22 +992,16 @@
        (fs/indent-form (fs/pprint-str spec))
        ")\n"))
 
-(defn- render-module [namespace spec config]
+(defn- render-module
+  "Source text of a module. The printer settings are fixed only for a module with
+   a `:glue` table: the text of the others must not change."
+  [namespace spec {:keys [glue spdx-license] :as config}]
   (if-not (contains? config :glue)
-    (render-source namespace spec (:spdx-license config))
+    (render-source namespace spec spdx-license)
     (binding [*print-length* nil *print-level* nil *print-meta* false
               *print-namespace-maps* false]
-      (let [reviewed (:glue config)
-            manifest (glue/manifest spec reviewed)
-            ;; Embed the reviewed generator input, not a presented projection.
-            table (update reviewed :bindings #(vec (sort-by :transition %)))]
-        (str (render-source namespace spec (:spdx-license config))
-             "\n(def manifest\n" (fs/indent-form (fs/pprint-str manifest)) ")\n"
-             "\n(def ^:private glue-table\n" (fs/indent-form (fs/pprint-str table)) ")\n"
-             "\n#?(:clj (defn preview []\n"
-             "          ((requiring-resolve 'hive-domain.glue/preview) spec glue-table manifest)))\n"
-             "\n#?(:clj (defn driver [runtime]\n"
-             "          ((requiring-resolve 'hive-domain.glue.driver/driver) spec glue-table manifest runtime)))\n")))))
+      (str (render-source namespace spec spdx-license)
+           (emit-glue/source spec glue)))))
 
 (defn transpile!
   "Run protoc, emit one deterministic CLJC DomainSpec namespace, and sync tooling.
@@ -1017,6 +1026,8 @@
     (merge {:domain spec
             :namespace namespace
             :output-file output-path}
+           (when-let [broken (:hive-domain/broken-invariants (meta spec))]
+             {:broken-invariants broken})
            tooling)))
 
 (defn -main

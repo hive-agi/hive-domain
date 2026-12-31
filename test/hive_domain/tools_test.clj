@@ -7,7 +7,8 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
-            [hive-domain.tools :as tools])
+            [hive-domain.tools :as tools]
+            [hive-domain.version :as version])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.security MessageDigest]))
@@ -65,6 +66,38 @@
 
 (def params '[x :- Int])
 (def prop '(>= Int x 0))
+
+(defn- jar-source
+  "The URL of `hive_domain/tools.clj` in a new jar, with `pom` as its
+   pom.properties unless nil."
+  [pom]
+  (let [jar (io/file (temp-store) "hive-domain.jar")]
+    (with-open [out (java.util.jar.JarOutputStream. (io/output-stream jar))]
+      (doseq [[path text] (cond-> {"hive_domain/tools.clj" "(ns hive-domain.tools)"}
+                            pom (assoc version/pom-properties pom))]
+        (.putNextEntry out (java.util.jar.JarEntry. ^String path))
+        (.write out (.getBytes ^String text "UTF-8"))
+        (.closeEntry out)))
+    (java.net.URL. (str "jar:" (.toURL (.toURI jar)) "!/hive_domain/tools.clj"))))
+
+(deftest the-recorded-version-names-the-code-that-runs
+  (let [sha "0123456789abcdef0123456789abcdef01234567"
+        file-source #(.toURL (.toURI (io/file % "src/hive_domain/tools.clj")))
+        both (juxt tools/coordinate-of (comp tools/version-of tools/coordinate-of))]
+    (testing "a git dependency: its sha"
+      (is (= [{:git/sha sha} sha]
+             (both (file-source (str "/home/x/.gitlibs/libs/io.github.hive-agi/hive-domain/" sha))))))
+    (testing "a jar: its Maven version"
+      (is (= [{:mvn/version "1.2.3"} "1.2.3"]
+             (both (jar-source "groupId=io.github.hive-agi\nversion=1.2.3\n")))))
+    (testing "a jar without a version, and no source at all"
+      (is (= [nil "RELEASE"] (both (jar-source nil)) (both nil))))
+    (testing "a checkout, also one whose path holds a short sha"
+      (doseq [root ["/home/x/hive-domain" "/home/x/libs/g/a/0123456"]]
+        (is (= [{:local/root root} "RELEASE"] (both (file-source root)))))))
+  (testing "the tests run from a checkout"
+    (is (= {:local/root (.getCanonicalPath (io/file "."))} (tools/hive-domain-coordinate)))
+    (is (= "RELEASE" (tools/hive-domain-version) (:hive-domain (tools/tool-versions))))))
 
 (deftest one-artifact-holds-only-the-statement-it-stores
   (let [store (temp-store)

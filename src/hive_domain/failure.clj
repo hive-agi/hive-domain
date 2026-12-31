@@ -17,6 +17,7 @@
   "The closed set of failure reasons.
 
      :kernel-refused       the kernel refused, refuted or rejected an obligation
+     :refuted              the backend answered a counterexample to a plain law
      :not-lowerable        an obligation lies outside the kernel's fragment
      :not-inductive        an invariant is not proven inductive
      :assumes-unproven     every obligation of an invariant is proven, but it
@@ -24,6 +25,7 @@
      :tlc-violation        the model checker (recife, TLC) found a violated law
      :tlc-error            the model checker did not answer a verdict
      :mutant-survived      no law refutes a guard mutant
+     :mutant-error         the mutant check of a machine did not answer
      :domain-exit          the machine itself has a reachable enabled step
                            that leaves its finite state domain
      :conformance-mismatch the record and the model disagree at a step
@@ -35,10 +37,10 @@
      :tool-unavailable     a tool is not on the classpath
      :identifier-collision the recife lowering refused a model whose laws
                            yield one component identifier"
-  #{:kernel-refused :kernel-error :solver-budget :timeout
+  #{:kernel-refused :refuted :kernel-error :solver-budget :timeout
     :not-lowerable :not-inductive :assumes-unproven :tlc-violation :tlc-error
     :identifier-collision :domain-exit
-    :mutant-survived :conformance-mismatch :conformance-error :no-traces
+    :mutant-survived :mutant-error :conformance-mismatch :conformance-error :no-traces
     :no-steps :bad-trace :nondeterministic-trace :tool-unavailable
     ;; :expected-violation          a law the spec declares expected violated
     ;;                              (`:expect`, with a reason) was violated;
@@ -84,6 +86,18 @@
     (contains? reasons reason) reason
     :else (get status-reason status :kernel-refused)))
 
+(defn proof-reason
+  "Why the proof `result` does not prove its obligation, or nil when it does or
+   there is no result: `:refuted` for a counterexample, why it was refused before
+   the kernel saw it (such as `:nonlinear-product`), the resource stop, or
+   `:kernel-refused`. The second may lie outside `reasons`."
+  [{:keys [status reason refusal] :as result}]
+  (case status
+    (nil :proven) nil
+    :refuted :refuted
+    :unsupported (or (:reason refusal) reason :not-lowerable)
+    (obligation-reason result)))
+
 (defn- obligation-failure
   [machine invariant {:keys [transition input] :as obligation}]
   (failure (cond-> {:machine machine :law invariant}
@@ -104,6 +118,19 @@
         [invariant report] invariants
         row (open-invariant-failures machine invariant report)]
     row))
+
+(defn- law-failures
+  "Each plain law that is `:unproven` and whose row says why. An invariant that a
+   machine lists is left to `inductive-failures`. A temporal law, whose row lists
+   its obligations, and one whose premise never holds are no failure. A reason
+   outside `reasons` says why the law could not be stated to the kernel, so it is
+   `:not-lowerable`."
+  [bundle]
+  (let [listed (into #{} (mapcat (comp keys :invariants)) (vals (:machines bundle)))]
+    (for [[law {:keys [status reason obligations]}] (:laws bundle)
+          :when (and (= :unproven status) reason (not= :vacuous-premise reason)
+                     (nil? obligations) (not (contains? listed law)))]
+      (failure {:law law} (get reasons reason :not-lowerable)))))
 
 (defn- failed-law-ids
   "The ids of the machine's invariant and liveness entries that are `:failed`."
@@ -191,11 +218,13 @@
 
 (defn failures
   "Every failure of `bundle` as a sorted, de-duplicated vector of
-   `{:subject :reason}`: refused or open obligations, TLC violations, surviving
-   mutants, the machine's own reachable domain exits, failed conformance runs,
-   unavailable tools, and the pairs a run recorded under `:failures`."
+   `{:subject :reason}`: refused or open obligations of machines and of plain
+   laws, TLC violations, surviving mutants, the machine's own reachable domain
+   exits, failed conformance runs, unavailable tools, and the pairs a run
+   recorded under `:failures`."
   [bundle]
   (->> (concat (inductive-failures bundle)
+               (law-failures bundle)
                (model-check-failures bundle)
                (missing-expectation-failures bundle)
                (mutant-failures bundle)
@@ -212,5 +241,6 @@
   [failures]
   (into #{} (map (juxt :subject :reason)) failures))
 
+(m/=> proof-reason [:=> [:cat [:maybe :map]] [:maybe :keyword]])
 (m/=> failures [:=> [:cat :map] [:vector Failure]])
 (m/=> pairs [:=> [:cat [:sequential :map]] [:set :any]])

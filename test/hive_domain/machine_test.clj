@@ -243,8 +243,8 @@
         stale (machine/proof-stamp changed bundle)]
     (is (= :current (c stamp)))
     (is (= (:spec-hash bundle) (:declaration-hash stamp) (machine/declaration-hash tiny)))
-    ;; its own obligations are proven, but they assume :tiny/bounded, which is not
-    (is (= :unproven (get-in stamp [:invariants :tiny/nonnegative :status])))
+    ;; :tiny/bounded is not proven, so this one is proven without assuming it
+    (is (= :proven (get-in stamp [:invariants :tiny/nonnegative :status])))
     (is (seq (get-in stamp [:invariants :tiny/nonnegative :obligations])))
     (is (= :unproven (get-in stamp [:invariants :tiny/bounded :status])))
     (is (= {:status :model-checked :kind :invariant
