@@ -73,6 +73,7 @@ jobs:
       # tla-edn writes its operator classes into classes/, which TLC loads from
       # the classpath. A run that reports 0 tests, or that never loads one of
       # the namespaces, is a failure, not a pass.
+      # hive-domain.fair-moves-tlc-test has a job of its own, fair-moves.
       - name: Recife model-check tests
         run: |
           set -euo pipefail
@@ -82,7 +83,6 @@ jobs:
             -n hive-domain.examples-todo-recife-test \
             -n hive-domain.examples-outbound-recife-test \
             -n hive-domain.law-names-tlc-test \
-            -n hive-domain.fair-moves-tlc-test \
             -n hive-domain.tlc-turn-tlc-test 2>&1 | tee /tmp/recife-tests.log
           if ! grep -Eq '^Ran [1-9][0-9]* tests' /tmp/recife-tests.log; then
             echo "the runner reported 0 tests (or no summary): the recife namespaces did not run" >&2
@@ -92,7 +92,6 @@ jobs:
                     hive-domain.examples-todo-recife-test \
                     hive-domain.examples-outbound-recife-test \
                     hive-domain.law-names-tlc-test \
-                    hive-domain.fair-moves-tlc-test \
                     hive-domain.tlc-turn-tlc-test; do
             if ! grep -q "^Testing $ns\$" /tmp/recife-tests.log; then
               echo "namespace $ns did not run" >&2
@@ -179,6 +178,32 @@ jobs:
 
       - name: Kernel tests, slow half
         run: scripts/kernel-suite.sh check slow
+
+  # The two tests of hive-domain.fair-moves-tlc-test, about 290 TLC runs, one JVM
+  # each: together in one JVM they were killed for memory. See the script.
+  fair-moves:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Clojure CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/clj-install.sh \
+            https://download.clojure.org/install/linux-install-1.12.4.1618.sh
+          chmod +x /tmp/clj-install.sh
+          sudo /tmp/clj-install.sh
+          clojure --version
+
+      - name: Fair moves against TLC
+        run: scripts/fair-moves-tests.sh
 
   # The emitter modules under modules/, each a jar of its own, against the core
   # of this commit. The versions of node, deno and bun are pinned because the gate
