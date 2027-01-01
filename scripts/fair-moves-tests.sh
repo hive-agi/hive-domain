@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# hive-domain.fair-moves-tlc-test, each test in a JVM of its own.
+# scripts/fair-moves-tests.sh -n hive-domain.fair-moves-tlc-test
+#
+# Runs each test of that namespace in a JVM of its own.
 #
 # The two tests make about 290 TLC runs together. In one JVM with -Xmx2g, after three
 # other namespaces, the second test was killed (exit 137) in a container of 4 GB. Every
@@ -13,7 +15,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ns=hive-domain.fair-moves-tlc-test
+# The workflow passes the namespace, as it does for every other one of test-recife:
+# hive-domain.kernel-gate-test reads there what is run.
+if [ "${1:-}" != -n ] || [ -z "${2:-}" ] || [ "$#" -ne 2 ]; then
+  echo "usage: $0 -n hive-domain.fair-moves-tlc-test" >&2
+  exit 2
+fi
+ns=$2
 tests=(a-machine-that-never-stops-is-refuted-every-time
        random-fair-machines-get-the-answer-of-the-explorer)
 

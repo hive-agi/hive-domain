@@ -203,7 +203,7 @@ jobs:
           clojure --version
 
       - name: Fair moves against TLC
-        run: scripts/fair-moves-tests.sh
+        run: scripts/fair-moves-tests.sh -n hive-domain.fair-moves-tlc-test
 
   # The emitter modules under modules/, each a jar of its own, against the core
   # of this commit. The versions of node, deno and bun are pinned because the gate
