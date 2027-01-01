@@ -55,7 +55,8 @@
 
 (defn domain-indexes
   "Transition id -> its `transition/domain-index`, built once for repeated
-   queries over these same declarations."
+   queries over these same declarations. The indexes of other transitions give
+   wrong answers, without an error."
   [transitions]
   (update-vals transitions transition/domain-index))
 
@@ -87,7 +88,7 @@
 (defn dead-end-predicate
   "Like `dead-end?`, but for repeated queries over an already indexed machine.
    `indexes` must come from the same transitions (after `with-machine-domain`
-   if needed). Capture the moves and use the same stutter/exit rules."
+   if needed): those of others give wrong answers, without an error. Capture the moves and use the same stutter/exit rules."
   [{:keys [transitions] :as machine} indexes]
   (let [moves (transition/moves machine)]
     (partial stuck? transitions indexes moves)))
@@ -193,6 +194,10 @@
 
 (m/=> terminal? [:=> [:cat :map :any] :boolean])
 (m/=> dead-end? [:=> [:cat :map :any] :boolean])
+(m/=> domain-indexes
+      [:=> [:cat [:maybe [:map-of :any :map]]] [:map-of :any transition/DomainIndex]])
+(m/=> dead-end-predicate
+      [:=> [:cat :map [:maybe [:map-of :any transition/DomainIndex]]] ifn?])
 (m/=> reachable [:function
                  [:=> [:cat [:map [:initial :any]]]
                   [:map [:states [:vector :any]] [:complete? :boolean]]]

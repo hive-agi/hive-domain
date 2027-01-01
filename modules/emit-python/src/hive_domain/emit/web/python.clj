@@ -16,7 +16,8 @@
                               A refused step is never an exception.
      t(state, input)          the same answer, for the transition t
      t_refusal(state, input)  the first false guard conjunct's Refusal, or None
-     t_enabled(state, input)  True when the guard holds
+     t_enabled(state, input)  True when the guard holds, False for a value outside
+                              its type, None too
      validate_r(value)        None for a value of the record type r, else its
                               first Problem: None is the good answer
      invariant_i(state)       one predicate per invariant
@@ -24,8 +25,8 @@
                               holds, as JSON carries it, or a Problem
      r.to_wire()              that dict
 
-   `t_refusal`, `t_enabled`, `invariant_i` and `to_wire` expect values of their
-   types; `step` and `t` check them first. The answers and the problems are those
+   `t_refusal`, `invariant_i` and `to_wire` expect values of their types; `step`,
+   `t` and `t_enabled` check them first. The answers and the problems are those
    of `hive-domain.emit.web.cljc`, a keyword as its text without the colon, with
    one more: \"not-a-record\", for a value that is no instance of the class. A
    Problem names a field by the model's own name, and holds the names alone of
@@ -39,31 +40,16 @@
    Names are `hive-domain.emit.web.python.spelling/snake` of the name part of an
    id, and `constant` for the members of an enum. A transition may not be named
    `step`, a Python keyword or a builtin the text reads."
-  (:require [clojure.string :as str]
-            [hive-domain.emit.web :as web]
+  (:require [hive-domain.emit.web :as web]
             [hive-domain.emit.web.names :as names]
             [hive-domain.emit.web.port :as port]
             [hive-domain.emit.web.python.gate :as gate]
+            [hive-domain.emit.web.python.module :as module]
             [hive-domain.emit.web.python.source :as source]
-            [hive-domain.emit.web.python.spelling :as spelling]
-            [hive-domain.fs :as fs]))
+            [hive-domain.emit.web.python.spelling :as spelling]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
-
-(defn- package-name?
-  "True when `segment` is a lower snake case name and no Python keyword."
-  [segment]
-  (and (= segment (spelling/snake segment) (str/lower-case segment))
-       (not (contains? spelling/keywords segment))))
-
-(defn- require-module!
-  "`module` is a symbol of two or more names, such as `demo.counter`: a file at
-   the source root could hide a module of the standard library."
-  [module]
-  (let [segments (when (simple-symbol? module) (str/split (name module) #"\." -1))]
-    (when-not (and (next segments) (every? package-name? segments))
-      (port/refuse! :python/core :python/invalid-module {:module module}))))
 
 (defn- require-distinct-members!
   "Upper case can make one name of two members the plan holds apart."
@@ -88,14 +74,14 @@
     (emitter-id [_] :python/core)
     (target [_] source/target)
     (described [_ options]
-      (require-module! (:module options))
+      (module/require-module! :python/core (:module options))
       (select-keys options [:module]))
     (texts [_ plan claims _options]
       (require-distinct-members! plan)
       (require-parsable! plan)
       {:python (source/core-text plan claims)})
     (files [_ texts {:keys [module]}]
-      {(str (fs/namespace-path module) ".py") (:python texts)})
+      {(module/file-name module) (:python texts)})
     (gate! [_ built]
       (gate/check! built))))
 

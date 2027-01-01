@@ -1101,5 +1101,8 @@ func TestHorizonSaveRefusesValuesOutsideTheType(t *testing.T) {
 		if _, _, err := HorizonSave(c.s, c.in); err == nil {
 			t.Errorf("step accepts %+v, outside the type", c)
 		}
+		if HorizonSaveEnabled(c.s, c.in) {
+			t.Errorf("Enabled holds for %+v, outside the type", c)
+		}
 	}
 }

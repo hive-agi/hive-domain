@@ -138,6 +138,62 @@
                                          :types {:s/spare [:map [:list [:vector [:or :int nested]]]]}}
                                     [:>= n 0])))))))
 
+(deftest a-registry-key-in-a-value-is-data
+  (let [found #(own-registry/path {:s/x {:schema [:and {:registry {}} :int]}} %)]
+    (doseq [form [[:map {:default {:registry 1}} [:n :int]]
+                  [:int {:min 0 :json-schema/example {:registry 1}}]
+                  [:map [:n {:default {:registry {:s/small :int}}} :int]]
+                  [:enum {:default 1} {:registry 1}]
+                  [:enum nil {:registry {}}]
+                  [:enum :s/x [:and {:registry {}} :int]]
+                  [:= {:default 1} {:registry {}}]]]
+      (testing (pr-str form) (is (nil? (found form)))))
+    (testing "a registry is one wherever Malli reads properties"
+      (doseq [[path form] [[[] [:int {:registry {}}]]
+                           [[] [:enum {:registry {}} 2]]
+                           [[] [:vector {:registry nil} :int]]
+                           [[:n] [:map [:n {:registry {}} :int]]]
+                           [[:n] [:map {:closed true} [:n [:and :int [:and {:registry {}} :int]]]]]
+                           [[:n] [:map [:n {:default 1} [:maybe :s/x]]]]
+                           [[] [:multi {:dispatch :k} [:a [:map {:registry {}}]]]]
+                           [[] [:orn [:a {:registry {}} :int]]]
+                           [[] [:map-of :int [:maybe {:registry {}} :int]]]
+                           [[] '(:and :int (:and {:registry {}} :int))]]]
+        (testing (pr-str form) (is (= path (found form))))))))
+
+(deftest the-key-of-an-entry-is-not-the-head-of-a-form
+  (doseq [[head & properties] [[:map] [:orn] [:andn] [:catn] [:altn] [:multi {:dispatch :k}]]
+          entry-key [:re :fn := :enum]
+          :let [form (-> [head]
+                         (into properties)
+                         (conj [entry-key [:and {:registry {}} :int]]))]]
+    (testing (pr-str form)
+      (is (= (if (= :map head) [entry-key] []) (own-registry/path {} form))))))
+
+(deftest a-type-two-fields-share-is-searched-once
+  (let [levels 16
+        id #(keyword "s" (str "level-" %))
+        types (fn [end]
+                (into {(id levels) {:schema end}}
+                      (for [i (range levels)]
+                        [(id i) {:schema [:map [:a (id (inc i))] [:b (id (inc i))]]}])))
+        calls (atom 0)
+        below @#'own-registry/below
+        found (fn [end]
+                (reset! calls 0)
+                (with-redefs-fn {#'own-registry/below (fn [& args]
+                                                        (swap! calls inc)
+                                                        (apply below args))}
+                  #(own-registry/refusal (types end) {:state (id 0)})))]
+    (is (nil? (found :int)))
+    (is (< @calls (* 10 levels)))
+    (testing "and one at the end is still found, by its first path"
+      (is (= {:reason :type-with-own-registry :paths [(into [:state] (repeat levels :a))]}
+             (found [:int {:registry {}}]))))
+    (testing "each parameter is searched by itself"
+      (is (= [[:x] [:y]]
+             (:paths (own-registry/refusal {:s/t {:schema nested}} {:x :s/t :y :s/t})))))))
+
 (defn- proves-nothing-unchecked!
   [run backend-of [_ machine claim]]
   (let [artifact (unchecked (spec run machine claim))]
@@ -235,8 +291,8 @@
   (let [found (judged)
         having (fn [& ks] (count (filter #(every? % ks) found)))]
     (is (= [] (filter #(and (:false? %) (:proven? %)) found)))
-    (is (= [] (filter #(= (:registry? %) (:valid? %)) found))
-        "check refuses exactly the domains with a registry")
+    (is (= [] (filter #(= (or (:registry? %) (:false? %)) (:valid? %)) found))
+        "check refuses exactly the domains with a registry or a false claim")
     (is (= 0 (having :registry? :proven?)))
     (testing "the run is not vacuous"
       (is (< 5 (having :valid? :proven?)))

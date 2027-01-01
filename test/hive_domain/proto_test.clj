@@ -3,7 +3,8 @@
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [hive-domain.core :as domain]
-            [hive-domain.proto :as proto]))
+            [hive-domain.proto :as proto]
+            [clojure.string :as str]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -116,6 +117,61 @@
          (proto/transpile!
           (assoc (config project)
                  :files ["hive/domain/test/v1/missing.proto"]))))))
+
+(defn- failure-of
+  "The exception a transpile of `config` ends in, or nil."
+  [config]
+  (try (proto/transpile! config)
+       nil
+       (catch clojure.lang.ExceptionInfo error error)))
+
+(defn- protoc-printing
+  "An executable in `project` that prints `text` and exits 1, as its path."
+  [project text]
+  (let [output (io/file project "output.txt")
+        script (io/file project "protoc.sh")]
+    (spit output text)
+    (spit script (str "#!/bin/sh\ncat '" (.getAbsolutePath output) "'\nexit 1\n"))
+    (.setExecutable script true)
+    (.getAbsolutePath script)))
+
+(deftest the-message-says-why-protoc-failed
+  (testing "protoc's own words about a file it cannot parse"
+    (let [project (temp-project)]
+      (spit (io/file project "broken.proto") "syntax = \"proto3\";\nmessage {\n")
+      (let [error (failure-of (assoc (config project)
+                                     :proto-paths ["."] :files ["broken.proto"]))
+            message (str (ex-message error))]
+        (is (str/starts-with? message "protoc failed: ") message)
+        (is (str/includes? message "broken.proto:2:") message)
+        (is (= :hive-domain.proto/protoc (:error (ex-data error)))))))
+  (let [message (fn [text]
+                  (let [project (temp-project)]
+                    (ex-message (failure-of (assoc (config project) :protoc
+                                                   (protoc-printing project text))))))]
+    (testing "one line of it, the first"
+      (is (= "protoc failed: a.proto:1:1: first"
+             (message "\na.proto:1:1: first\nb: second\n"))))
+    (testing "a warning is not why it failed"
+      (is (= "protoc failed: b.proto:2:1: wrong"
+             (message "a.proto:1:1: warning: Import x is unused.\nb.proto:2:1: wrong\n"))))
+    (testing "unless a warning is all there is"
+      (is (= "protoc failed: a.proto:1:1: warning: odd"
+             (message "a.proto:1:1: warning: odd\n"))))
+    (testing "a protoc that says nothing"
+      (is (= "protoc failed" (message ""))))))
+
+(deftest a-libprotobuf-warning-is-not-why-protoc-failed
+  (let [warning (str "[libprotobuf WARNING google/protobuf/compiler/parser.cc:646] "
+                     "No syntax specified for the proto file: a.proto.")
+        message (fn [text]
+                  (let [project (temp-project)]
+                    (ex-message (failure-of (assoc (config project) :protoc
+                                                   (protoc-printing project text))))))]
+    (is (= "protoc failed: a.proto:2:26: \"Missing\" is not defined."
+           (message (str warning "\na.proto:2:26: \"Missing\" is not defined.\n"))))
+    (testing "unless it is all there is"
+      (is (= (str "protoc failed: " warning) (message (str warning "\n")))))))
 
 (deftest overrides-give-proto-scalars-their-domain-semantics
   (let [project (temp-project)

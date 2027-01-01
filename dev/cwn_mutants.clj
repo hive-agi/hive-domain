@@ -21,16 +21,16 @@
 
 (defn- m7-call-form
   "Effect writes applied in sequence: each reads the state the earlier ones left."
-  [{:keys [contracts impls]} state [_ op args _ target]]
+  [{:keys [contracts impls] :as env} state [_ op args _ target]]
   (let [contract (get contracts op)
         after (reduce (fn [acc [x e]]
                         (let [g (gensym "seqw")]
-                          (list 'let [g acc] (list 'assoc g x (read-form g e)))))
+                          (list 'let [g acc] (list 'assoc g x (read-form env g e)))))
                       state (effect-bindings contract args))]
     (if target
       (let [result (gensym "result")]
         (list 'let [result (list* (get impls op)
-                                  (map (fn [p] (read-form state (get args p))) (:params contract)))]
+                                  (map (fn [p] (read-form env state (get args p))) (:params contract)))]
               (list 'assoc after target result)))
       after)))
 

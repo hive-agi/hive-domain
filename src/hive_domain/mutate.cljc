@@ -1,11 +1,11 @@
 (ns hive-domain.mutate
   "Derive transition-guard mutants and find those no machine law refutes."
   (:require [hive-domain.deadlock :as deadlock]
-            [hive-domain.expr :as expr]
             [hive-domain.stateful :as stateful]
             [hive-domain.transition :as transition]
             [malli.core :as m]
-            [hive-domain.declared :as declared]))
+            [hive-domain.declared :as declared]
+            [hive-domain.step-law :as step-law]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -179,15 +179,6 @@
     (let [predecessors (predecessor-index edges)]
       (into [] (mapcat #(goal-dead-ends states predecessors %)) goals))))
 
-(defn- relation-holds?
-  "True when the step law `relation` (a `:relations` entry of a compiled
-   machine) holds at the move under `input` from `state`: its state-typed
-   parameters are bound to `state`, as `hive-domain.certificate` reads it."
-  [{:keys [expression state-params]} state input]
-  (expr/holds? expression (into {:state state :input input}
-                                (map (fn [param] [param state]))
-                                state-params)))
-
 (defn- original-enables
   "`(fn [transition-id state input])` answering whether `original` (a
    compiled machine) enables that move; nil `original` enables nothing."
@@ -204,7 +195,8 @@
    :step [transition-id input]}`: the witness the certificate writes for the
    same kill. A move the `original` machine also takes is not read, so a law
    only the original breaks never refutes one of its mutants: what is judged
-   is the move the mutation added."
+   is the move the mutation added. A law without a value at such a move throws,
+   naming itself (`hive-domain.step-law/holds?`)."
   [original mutant-machine {:keys [states edges]}]
   (let [relations (:relations mutant-machine)
         enabled-before? (original-enables original)]
@@ -217,7 +209,7 @@
                  :when (and (= transition-id (:transition relation))
                             (or (not (contains? relation :input))
                                 (= input (:input relation)))
-                            (not (relation-holds? relation state input)))]
+                            (not (step-law/holds? law relation state input)))]
              {:kind :relation :law law :state state :step [transition-id input]})))))
 
 (defn- summarize
@@ -265,22 +257,34 @@
   [result]
   (boolean (some #(seq (get result %)) finding-keys)))
 
+(defn- left-domain? [result]
+  (and (map? result) (seq (:left-domain result))))
+
+(defn- says?
+  "`(fn [result])`: the result is a map with the key `k`."
+  [k]
+  (fn [result] (and (map? result) (contains? result k))))
+
+(defn- names-findings? [result]
+  (and (map? result) (some (partial contains? result) finding-keys)))
+
 (def ^:private result-readings
-  "How a checker's answer is read, most specific first: [applies? refuted?].
-   A move leaving the state domain refutes whatever else the result says; an
-   explicit :refuted? is believed next; then findings, then :ok?, then a bare
-   boolean (true meaning every law held)."
-  [[#(and (map? %) (seq (:left-domain %))) (constantly true)]
-   [#(and (map? %) (contains? % :refuted?)) #(boolean (:refuted? %))]
-   [#(and (map? %) (some (partial contains? %) finding-keys)) has-findings?]
-   [#(and (map? %) (contains? % :ok?)) #(not (:ok? %))]
-   [boolean? not]])
+  "How a checker's answer is read, most specific first: the first row whose
+   `:holds?` is true of the result decides, and its `:refuted?` answers the
+   verdict. A move leaving the state domain refutes whatever else the result
+   says; an explicit :refuted? is believed next; then findings, then :ok?, then a
+   bare boolean (true meaning every law held)."
+  [{:id :left-domain :holds? left-domain? :refuted? (constantly true)}
+   {:id :says-refuted :holds? (says? :refuted?) :refuted? (comp boolean :refuted?)}
+   {:id :has-findings :holds? names-findings? :refuted? has-findings?}
+   {:id :says-ok :holds? (says? :ok?) :refuted? (complement :ok?)}
+   {:id :boolean :holds? boolean? :refuted? not}])
 
 (defn- refuted?
   [result]
-  (if-let [[_ verdict] (first (filter (fn [[applies?]] (applies? result))
-                                      result-readings))]
-    (verdict result)
+  (if-let [reading (first (filter (fn [{:keys [holds?]}] (holds? result))
+                                  result-readings))]
+    ((:refuted? reading) result)
     (throw (ex-info "Mutant check must return a boolean or a check result"
                     {:error :hive-domain.mutate/invalid-check-result
                      :result result}))))

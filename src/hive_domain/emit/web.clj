@@ -98,14 +98,6 @@
      :built {:compiled compiled :plan core-plan :export export :options options
              :texts (port/texts chosen core-plan claims options)}}))
 
-(defn- answered
-  "What `f` answers, a refusal thrown inside it as data. Any other exception is a
-   fault and is rethrown."
-  [f]
-  (try (f)
-       (catch clojure.lang.ExceptionInfo e
-         (if (= :unsupported (:status (ex-data e))) (ex-data e) (throw e)))))
-
 (defn- files-of [{:keys [emitter built]}]
   (port/files emitter (:texts built) (:options built)))
 
@@ -115,7 +107,7 @@
    the options the language repeats, or `{:status :unsupported :reason ..}` with no
    text. Nothing is run: the gate is in `emit!`."
   [language compiled machine-id options]
-  (answered
+  (port/answered
    #(let [{:keys [answer] :as core} (build language compiled machine-id options)]
       (assoc answer :status :rendered :files (files-of core)))))
 
@@ -125,8 +117,10 @@
    of `render` with `:gate`, what ran, and `:written [path ..]` in place of the
    text, or the refusal with nothing written."
   [language compiled machine-id {:keys [dir] :as options}]
-  (answered
-   #(let [_ (when-not dir (refuse! :web/no-directory {:machine machine-id}))
+  (port/answered
+   #(let [emitter-id (port/emitter-id (emitter language))
+          _ (when-not dir
+              (refuse! :web/no-directory {:machine machine-id :emitter emitter-id}))
           {:keys [emitter answer built] :as core} (build language compiled machine-id options)
           verdict (port/gate! emitter built)]
       (assoc answer

@@ -74,9 +74,13 @@
     :else {}))
 
 (defn- entry-of
-  "The `[key value]` entry of a kept map form naming `key`."
+  "The `[key value]` entry of a kept map form naming `key`. An entry that is a
+   type id alone is the field of that name and of that type. Nil when several
+   entries name `key`: the form does not say which one holds."
   [form key]
-  (some #(when (= key (first %)) %) (members-of form)))
+  (let [entries (map #(if (qualified-keyword? %) [% %] %) (members-of form))
+        [found & more] (filter #(and (vector? %) (= key (first %))) entries)]
+    (when-not more found)))
 
 ;; --- walking the neutral type ------------------------------------------------------
 
@@ -198,10 +202,11 @@
 
 (defn- required-below
   "The type of the field `key` every value of `type` has, or nil: `type` has no
-   such field, or the field is optional."
+   such field, or the field is optional. The default entry of a Malli map is no
+   field: it types the keys that no other entry names."
   [index type key]
   (let [{:keys [kind form] :as type} (resolve index #{} type)]
-    (case kind
+    (case (when (not= :malli.core/default key) kind)
       :record (let [found (field type key)]
                 (when-not (= :optional (:presence found)) (:type found)))
       :opaque (when (vector? form)
@@ -212,11 +217,21 @@
                   nil))
       nil)))
 
-(defn- type-below
-  "The type every value of `type` has at `keys`, or nil when it may have none."
-  [index type keys]
-  (reduce (fn [type key] (or (required-below index type key) (reduced nil)))
-          type keys))
+(defn type-below
+  "The type every value of the parameter's type has at the path `[parameter &
+   keys]`, or nil when the parameter has no type or a value may have nothing
+   there."
+  [index params [parameter & keys]]
+  (when-let [type-id (get params parameter)]
+    (reduce (fn [type key] (or (required-below index type key) (reduced nil)))
+            (root index type-id) keys)))
+
+(defn element-below
+  "The type of the elements of the vector every value has at `path`, or nil.
+   `params` and `path` are read as by `type-below`."
+  [index params path]
+  (let [{:keys [kind element]} (resolve index #{} (type-below index params path))]
+    (when (= :list kind) element)))
 
 (defn unfaithful-paths
   "The `paths` an integer does not stand for. A path is faithful when `params`
@@ -227,8 +242,7 @@
    a theorem about the integers says less than the law about them."
   [index params encodings paths]
   (into []
-        (remove (fn [[parameter & keys :as path]]
-                  (when-let [type-id (get params parameter)]
-                    (when-let [found (type-below index (root index type-id) keys)]
-                      (or (contains? encodings path) (integral? index found))))))
+        (remove (fn [path]
+                  (when-let [found (type-below index params path)]
+                    (or (contains? encodings path) (integral? index found)))))
         paths))

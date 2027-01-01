@@ -4,7 +4,9 @@
   (:require [hive-domain.machine :as machine]
             [hive-domain.transition :as transition]
             [malli.core :as m]
-            [hive-domain.evidence :as evidence]))
+            [hive-domain.evidence :as evidence]
+            [hive-domain.glue.data :as data]
+            [hive-domain.glue.route :as route]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -19,10 +21,24 @@
   [:map {:closed true}
    [:transition :qualified-keyword]
    [:direction [:enum :command :observation :internal]]
-   [:effect [:or [:= :pure] :qualified-keyword]]])
+   [:effect [:or [:= :pure] :qualified-keyword]]
+   [:failure {:optional true}
+    [:map {:closed true}
+     [:transition :qualified-keyword]
+     [:input :any]
+     [:same-as-success {:optional true} [:re #"\S"]]]]])
+
+(def ^:private remedies
+  "What to do about a refusal that an upgrade can meet."
+  {:failure-looks-like-success
+   (str "Give the failure its own state, or write in the route why both may look"
+        " alike, as :same-as-success \"<reason>\"; then regenerate.")
+   :manifest-mismatch
+   "The manifest is not the one this spec and table give: regenerate."})
 
 (defn- refuse! [machine reason site]
-  (throw (ex-info (str "Invalid glue for " machine ": " (name reason) " " (pr-str site))
+  (throw (ex-info (str "Invalid glue for " machine ": " (name reason) " " (pr-str site)
+                       (some->> (remedies reason) (str ". ")))
                   (merge {:error ::invalid :reason reason :machine machine} site))))
 
 (defn- check-shape! [machine schema value site]
@@ -38,8 +54,8 @@
       (when-not rule (refuse! machine :extra site))
       (when-not (contains? (:types spec) output)
         (refuse! machine :unknown-output (assoc site :output output)))
-      [id {:direction (:direction row) :effect (:effect row)
-           :input (:input rule) :output output}])))
+      [id (merge (into {} (select-keys row [:direction :effect :failure]))
+                 {:input (:input rule) :output output})])))
 
 (defn- rows [spec {:keys [machine bindings]}]
   (let [rules (get-in spec [:machines machine :transitions])
@@ -60,14 +76,17 @@
   ;; Report changed RPCs by id before checking currency of the whole spec.
   (let [entries (rows spec table)
         {:keys [stamp transitions]} (machine/expansion 'GluePreview {:domain spec :machine machine} nil)
-        expected (:declaration-hash stamp)
-        mapping (mapv (fn [[id row]] [id (:direction row) (:effect row)]) entries)
-        binding-hash (evidence/sha256 (evidence/canonical-form [:glue/binding-v1 machine mapping]))]
+        expected (:declaration-hash stamp)]
     (when-not (= expected spec-hash)
       (refuse! machine :stale {:expected expected :actual spec-hash}))
-    {:manifest {:machine machine :spec-hash expected :binding-hash binding-hash :transitions entries}
-     :initial (get-in spec [:machines machine :initial])
-     :rules transitions}))
+    (let [initial (data/plain (get-in spec [:machines machine :initial]))
+          routed (route/with-routes {:entries entries :rules transitions :initial initial
+                                     :refuse! (partial refuse! machine)})
+          mapping (mapv (fn [[id row]] [id (:direction row) (:effect row) (:failure row)]) routed)
+          binding-hash (evidence/sha256 (evidence/canonical-form [:glue/binding-v2 machine mapping]))]
+      {:manifest {:machine machine :spec-hash expected :binding-hash binding-hash :transitions routed}
+       :initial initial
+       :rules transitions})))
 
 (defn manifest
   "Validate a literal binding vector before indexing. Returns only schema refs,
@@ -75,15 +94,27 @@
   [spec table]
   (:manifest (plan spec table)))
 
+(defn reviewed-table
+  "`table` in its complete written form: rows in id order, with the failure
+   route of every effect, derived ones included."
+  [spec table]
+  (let [{:keys [transitions]} (manifest spec table)]
+    (assoc table :bindings
+           (mapv (fn [[id {:keys [direction effect failure]}]]
+                   (cond-> {:transition id :direction direction :effect effect}
+                     failure (assoc :failure failure)))
+                 transitions))))
+
 (defn fire
   "Evaluate a derived plan without I/O or state ownership. An out-of-domain
-   step result (including an update fault) is a refusal with no effects."
+   step result (including an update fault) is a refusal with no effects.
+   Metadata on the given state does not reach the result."
   [{:keys [rules manifest]} state id input]
   (if-let [rule (and (qualified-keyword? id) (get rules id))]
     (let [next-state (transition/step rule state input)
           effect (get-in manifest [:transitions id :effect])]
       (if (and next-state (transition/in-state-domain? rule next-state))
-        {:ok next-state :effects (if (= :pure effect) [] [effect])}
+        {:ok (data/plain next-state) :effects (if (= :pure effect) [] [effect])}
         {:error :refused :transition id :effects []}))
     {:error :unknown-transition :transition id :effects []}))
 

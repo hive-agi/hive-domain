@@ -4,4 +4,10 @@
            :url "https://github.com/hive-agi/hive-domain/blob/main/LICENSE"}
  :scm-url "https://github.com/hive-agi/hive-domain"
  :src-dirs ["src" "resources"]
- :publish :clojars}
+ :publish :clojars
+ ;; They need the autonomous library, which an application that lets agents
+ ;; operate its domain brings itself. It is no dependency of this jar, so they
+ ;; ship as source: neither compiled nor load-checked here.
+ :aot/source-namespaces [hive-domain.autonomous
+                         hive-domain.autonomous.machine
+                         hive-domain.autonomous.operation]}

@@ -8,7 +8,8 @@
             [hive-domain.verify :as verify]
             [hive-domain.workspace :as workspace]
             [clojure.java.shell :as shell]
-            [hive-domain.facet :as facet])
+            [hive-domain.facet :as facet]
+            [hive-domain.proof :as proof])
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -79,6 +80,69 @@
                 "{:namespace tiny.generated.never}\n")
         [module] (module/discover root)]
     (is (thrown? clojure.lang.ExceptionInfo (module/read-spec module)))))
+
+(deftest a-module-may-name-the-file-of-its-spec
+  (let [root (temp-dir)
+        source (io/file root "src" "shop" "rules.clj")]
+    (spit (io/file root "domain-gen.edn") "{:spec-file \"src/shop/rules.clj\"}\n")
+    (testing "a file that is not there is named, and nothing speaks of generation"
+      (let [error (try (module/read-spec (module/describe root))
+                       (catch clojure.lang.ExceptionInfo error error))]
+        (is (= :hive-domain.module/missing-spec (:error (ex-data error))))
+        (is (str/includes? (str (ex-message error)) "src/shop/rules.clj"))
+        (is (not (str/includes? (str (ex-message error)) "generated")))))
+    (io/make-parents source)
+    (spit source (str "(ns shop.rules)\n\n(def spec\n  \"The rules.\"\n  "
+                      (pr-str (spec-of :shop/v1)) ")\n"))
+    (is (= (spec-of :shop/v1) (module/read-spec (module/describe root))))
+    (testing "the tasks read that file"
+      (is (= [[]] (mapv :bad (verify/verify root)))))
+    (testing "a file written by hand is no generated path"
+      (is (not-any? #{(.getCanonicalFile source)}
+                    (module/generated-paths (module/describe root)))))))
+
+(deftest a-spec-file-is-a-relative-path-in-a-string
+  (let [refusal (fn [named]
+                  (let [root (temp-dir)]
+                    (spit (io/file root "domain-gen.edn") (pr-str {:spec-file named}))
+                    (try (module/read-spec (module/describe root))
+                         nil
+                         (catch Exception error error))))]
+    (doseq [named ["/tmp/rules.clj" 'rules.clj]]
+      (let [error (refusal named)]
+        (is (= [:hive-domain.module/invalid-spec-file named]
+               ((juxt :error :spec-file) (ex-data error))))
+        (is (str/includes? (str (ex-message error)) ":spec-file"))
+        (is (str/includes? (str (ex-message error)) (pr-str named))))))
+  (testing "it may lead out of the module's directory"
+    (let [root (temp-dir)
+          inner (io/file root "module")]
+      (.mkdirs inner)
+      (spit (io/file root "rules.clj") (pr-str (list 'def 'spec (spec-of :shop/v1))))
+      (spit (io/file inner "domain-gen.edn") (pr-str {:spec-file "../rules.clj"}))
+      (is (= (spec-of :shop/v1) (module/read-spec (module/describe inner)))))))
+
+(deftest a-module-may-set-the-limit-of-the-retry
+  (let [options (fn [config]
+                  (let [root (temp-dir)]
+                    (spit (io/file root "domain-gen.edn") (pr-str config))
+                    (module/prove-options (module/describe root))))]
+    (is (= [{} {:retry-limit 0} {:retry-limit 2000}]
+           (map options [{} {:retry-limit 0} {:retry-limit 2000 :namespace 'shop.rules}])))
+    (doseq [limit [-1 1.5 "10"]]
+      (let [error (try (options {:retry-limit limit}) nil
+                       (catch clojure.lang.ExceptionInfo error error))]
+        (is (= [:hive-domain.module/invalid-retry-limit limit]
+               ((juxt :error :retry-limit) (ex-data error)))))))
+  (testing "prove hands it to the prover"
+    (let [seen (atom nil)]
+      (with-redefs [module/read-spec (constantly (spec-of :shop/v1))
+                    proof/prove! (fn [_ _ options]
+                                   (reset! seen options)
+                                   (throw (ex-info "enough" {})))]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (workspace/prove-module! {:name "shop" :config {:retry-limit 7}} {} {} {}))))
+      (is (= {:retry-limit 7} @seen)))))
 
 (deftest version-file-is-the-single-source-of-truth
   (let [root (workspace!)

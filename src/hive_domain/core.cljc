@@ -12,6 +12,7 @@
   (:require [hive-domain.adapter.malli.registry :as malli-registry]
             [hive-domain.check-machine :as check-machine]
             [hive-domain.deadlock :as deadlock]
+            [hive-domain.exact-memo :as exact-memo]
             [hive-domain.expr :as expr]
             [hive-domain.facet :as facet]
             [hive-domain.flow :as flow]
@@ -24,7 +25,8 @@
             [hive-domain.law-parameter :as law-parameter]
             [hive-domain.own-registry :as own-registry]
             [hive-domain.premise :as premise]
-            [hive-domain.lower.obligation-id :as oid]))
+            [hive-domain.lower.obligation-id :as oid]
+            [hive-domain.check-machine.method-law :as method-law]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -82,12 +84,26 @@
     (:liveness :leads-to :always-eventually) #{:recife}
     #{}))
 
+(defn- placed-transitions
+  "`machine` with each transition that omits its `:id` or `:state` given the key
+   it stands under and the machine's own `:state`. What is written is kept."
+  [{:keys [state transitions] :as machine}]
+  (letfn [(placed [id transition]
+            (cond-> transition
+              (not (contains? transition :id)) (assoc :id id)
+              (and state (not (contains? transition :state))) (assoc :state state)))]
+    (cond-> machine
+      (and (map? transitions) (every? map? (vals transitions)))
+      (assoc :transitions (reduce-kv #(assoc %1 %2 (placed %2 %3)) transitions transitions)))))
+
 (defn normalize
   "Normalize ergonomic domain input into the closed DomainSpec IR.
 
    Type values may be bare Malli forms or `{:schema form ...}` descriptors.
    Operations become a `:methods` vector, whether written flat or as a method
    set. Empty sections and law targets receive deterministic defaults. A
+   transition may omit its `:id`, which is its key, and its `:state`, which is
+   the machine's. A
    machine's laws read the state as `:state` and the input as `:input`,
    whatever their declared parameters are called (`law-parameter/bind`)."
   [domain]
@@ -122,6 +138,7 @@
                   (into {}
                         (map (fn [[id machine]]
                                [id (-> machine
+                                       placed-transitions
                                        (update :commands #(or % {}))
                                        (update :invariants #(or % []))
                                        (update :liveness #(or % [])))])
@@ -276,9 +293,11 @@
 (defn machine-errors
   "The check-machine violations of a structurally valid domain under the
    check `table`, as errors. The one door from check-machine to errors:
-   `check-machine/violations` validated each against its `Violation`."
-  [domain table]
-  (mapv #(assoc % :kind :machine) (check-machine/violations domain table)))
+   `check-machine/violations` validated each against its `Violation`. The laws
+   are asked at `limit` reachable states at most."
+  ([domain table] (machine-errors domain table deadlock/exploration-limit))
+  ([domain table limit]
+   (mapv #(assoc % :kind :machine) (check-machine/violations domain table limit))))
 
 (declare finite-state-domain)
 
@@ -343,6 +362,7 @@
           (into (own-registry/errors domain))
           (into (premise/refusals domain))
           (into (law-parameter/method-refusals domain))
+          (into (method-law/refusals domain))
           (into (flow-errors domain))))))
 
 (def CheckOptions
@@ -426,7 +446,23 @@
             :undeclared-dead-ends dead-ends
             :exploration (exploration-verdict dead-ends)}
            (premise/findings premises)
-           (deadlock/findings dead-ends))))
+           (update (deadlock/findings dead-ends) :warnings into
+                   (for [[law why] (:unknown premises)]
+                     {:kind :law :subject [:law law :when]
+                      :reason :unknown-premise :why why})))))
+
+(defn- broken-invariant?
+  "True for the one error a compilation lets pass: a reachable state breaks an
+   invariant. `prove` compiles the machine to write its counterexample."
+  [{:keys [reason]}]
+  (= :reachable-violates-invariant reason))
+
+(defn- law-verdict?
+  "True for an error about a law over the states the walk visited: broken, or
+   not decided within the bound. The machine itself is sound, so the reports of
+   it can still be made."
+  [{:keys [reason] :as error}]
+  (or (broken-invariant? error) (= :law-not-decided reason)))
 
 (defn- examined
   "What `check` answers, and under `::premises` the premise report it was
@@ -440,8 +476,11 @@
                          strict? check-machine/strict)
         domain (normalize domain)
         structural (structural-errors domain)
-        check-errors (if (seq structural) structural (machine-errors domain machine-checks))
-        report (when (empty? check-errors) (valid-report domain machine-checks exploration-limit))
+        check-errors (if (seq structural)
+                       structural
+                       (machine-errors domain machine-checks exploration-limit))
+        report (when (every? law-verdict? check-errors)
+                 (valid-report domain machine-checks exploration-limit))
         errors (into check-errors (:errors report))]
     (merge report {:valid? (empty? errors) :domain domain :errors errors})))
 
@@ -458,6 +497,15 @@
    undeclared dead end of an EXHAUSTIVE exploration is an `:errors` entry
    (so `:valid?` is false); one the limit cut short is a `:warnings` entry
    with `:exhaustive? false` (`deadlock/findings`) that does not fail it.
+
+   Every invariant is asked at every reachable state, and every law
+   `:checked-on` a transition at every step that transition takes from one. The
+   first state or step that breaks a law is an error
+   (`:reachable-violates-invariant`, `:step-violates-law`), except a law the
+   machine expects to break (`:expect`). When the `:exploration-limit` cut the
+   walk short and no state broke the law, it is `:law-not-decided`, an error
+   too. A domain whose only errors are broken invariants and laws not decided
+   still carries the reports above.
 
    A law whose `:when` can never hold is refused, or named in the answer
    under `:vacuous-premises` or `:unknown-premises` (`hive-domain.premise`).
@@ -502,17 +550,42 @@
                    :errors errors})))
 
 (defn- checked!
-  "What was `examined` of a valid `domain`; throws with every error otherwise."
-  [domain]
-  (let [{:keys [valid? errors] :as checked} (examined domain nil)]
-    (if valid?
+  "What was `examined` of `domain` under the check `options`; throws with every
+   error when one of them is not a broken invariant (`broken-invariant?`)."
+  [domain options]
+  (let [{:keys [errors] :as checked} (examined domain options)]
+    (if (every? broken-invariant? errors)
       checked
       (refuse! errors))))
 
-(defn validate!
-  "Return normalized DomainSpec or throw with all structural/reference errors."
+(defn- broken-invariants
+  "`{:broken-invariants errors}` of what `checked!` let pass, or nil."
+  [{:keys [errors]}]
+  (when (seq errors) {:broken-invariants errors}))
+
+(defn- validated
+  "What `validate!` answers for `domain`, examined now."
   [domain]
-  (:domain (checked! domain)))
+  (let [{:keys [domain] :as checked} (checked! domain nil)
+        {broken :broken-invariants} (broken-invariants checked)]
+    (cond-> domain
+      broken (vary-meta assoc :hive-domain/broken-invariants broken))))
+
+(def ^:private validated-once
+  "`validated`, with the answers for the last four spec values kept."
+  (exact-memo/remembering validated 4))
+
+(defn validate!
+  "The normalized DomainSpec, or a throw with every error. An invariant that a
+   reachable state breaks does not throw, so that `prove` can write its
+   counterexample: the answer then carries those errors as metadata, under
+   `:hive-domain/broken-invariants`. `check` answers them as errors.
+
+   A spec value is examined once: the answers for the last four are kept, by the
+   value and the kind of each part of it (`hive-domain.exact-memo/exact`). A
+   refused spec is examined every time."
+  [domain]
+  (validated-once domain))
 
 (defn- installed!
   "The normalized `domain`, once its named Malli shapes are in hive-spi's
@@ -567,12 +640,19 @@
   "The value one compilation threads through its stages: the normalized
    `:domain`, the ordered `:facets` selected for it, the `:compiled` sections
    finished so far (a later section reads the earlier ones), and `:premises`, a
-   delay of the domain's `hive-domain.premise/report`."
-  [:map
+   delay of the domain's `hive-domain.premise/report`. Closed: `:compiled` holds
+   the four sections and no other, each keyed by entry id."
+  [:map {:closed true}
    [:domain :map]
    [:facets [:sequential :map]]
-   [:compiled [:map-of :keyword :map]]
-   [:premises [:fn delay?]]])
+   [:compiled [:map {:closed true}
+               [:types {:optional true} [:map-of :qualified-keyword :map]]
+               [:laws {:optional true} [:map-of :qualified-keyword :map]]
+               [:operations {:optional true} [:map-of :qualified-keyword :map]]
+               [:machines {:optional true} [:map-of :qualified-keyword :map]]]]
+   [:premises [:fn delay?]]
+   ;; What `check` reported of the machines; nil when nothing checked the domain.
+   [:machine-checks {:optional true} [:maybe :map]]])
 
 (defn- compile-context
   "A fresh CompileContext for a normalized `domain` and its selected `facets`."
@@ -910,11 +990,17 @@
    if that schema cannot be enumerated. Transitions without an explicit
    domain inherit the machine's. If a transition needs a domain and there
    is no explicit or derivable one, compilation throws with the derivation
-   reason. A machine with neither transitions nor a finite domain omits it."
+   reason. A machine with neither transitions nor a finite domain omits it.
+
+   Of the errors of `check` one kind does not stop a compilation: an invariant
+   that a reachable state breaks. Those errors stand under
+   `[:report :broken-invariants]`, a key that is absent when there are none.
+   `:exploration-limit` in `options` is the one of `check`."
   ([domain] (compile-domain domain nil))
   ([domain options]
-   (let [checked (checked! domain)]
-     (compile-normalized (:domain checked) options checked))))
+   (let [checked (checked! domain (select-keys options [:exploration-limit]))]
+     (update (compile-normalized (:domain checked) options checked)
+             :report merge (broken-invariants checked)))))
 
 (m/=> compile-domain
       [:function

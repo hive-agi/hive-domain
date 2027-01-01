@@ -34,10 +34,21 @@
   (into {} (map (fn [[type-id definition]] [type-id (adapter/raise (:schema definition))]))
         types))
 
+(defrecord ^:private Raised [types index])
+
+(defn raised
+  "Internal to hive-domain, public only because other namespaces of the library
+   call it. A domain's `types` with their index, raised once at the first
+   question. Every reader of this namespace takes it in place of the `types`; a
+   caller with many questions about the same types asks them through it. It is
+   no types map: a type id looked up in it answers nil."
+  [types]
+  (if (instance? Raised types) types (->Raised types (delay (index types)))))
+
 (defn- query
-  "`f` over the index of raised `types`."
+  "`f` over the index of `types`, raised here unless they are `raised`."
   [f types & args]
-  (apply f (index types) args))
+  (apply f (if (instance? Raised types) @(:index types) (index types)) args))
 
 (defn interval
   "The bounds the schema `form` places on an integer, `{}` when it places none."
@@ -78,9 +89,30 @@
    absent and an enum nobody encodes are refused. `types` and `params` are read
    as by `of-paths`."
   [types params encodings paths]
-  (or (own-registry/refusal types params)
+  (or (own-registry/refusal (if (instance? Raised types) (:types types) types) params)
       (when-let [found (seq (query neutral/unfaithful-paths types params encodings paths))]
         {:reason :path-not-an-integer :paths (vec found)})))
+
+(defn never-nil?
+  "True when every value of the parameter's type has a value other than nil at
+   `path`, `[parameter & keys]`. False for a type with a `:registry` of its own
+   and for one that Malli cannot read. `types` and `params` are read as by
+   `of-paths`."
+  [types params path]
+  (let [plain (if (instance? Raised types) (:types types) types)
+        found (when-not (own-registry/refusal plain (select-keys params [(first path)]))
+                (query neutral/type-below types params path))]
+    (try (and (some? found)
+              (not (m/validate (adapter/lower found) nil
+                               {:registry (merge (m/default-schemas) (update-vals plain :schema))})))
+         (catch #?(:clj Exception :cljs :default) _ false))))
+
+(defn element
+  "The schema of the elements of the vector every value of the parameter's type
+   has at `path`, or nil. `types`, `params` and `path` are read as by
+   `never-nil?`."
+  [types params path]
+  (some-> (query neutral/element-below types params path) adapter/lower))
 
 (defn method-params
   "Parameter -> type-id for the variables a method binds a law's environment

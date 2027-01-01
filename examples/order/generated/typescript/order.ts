@@ -14,7 +14,8 @@
  *   "order.v1/pay"  pay, input Payment
  *   "order.v1/ship"  ship, input Caller
  * For a transition t, tRefusal answers the refusal or null, and tEnabled a
- * boolean. Those two and the invariants expect values of their types.
+ * boolean, false for a state or an input outside its type. tRefusal and the
+ * invariants expect values of their types.
  *
  * Every number is an integer within the limits stated at its type. Round what a
  * browser measures before it goes in: 1.5 is out of every type.
@@ -200,10 +201,10 @@ export function cancelRefusal(state_: Order, input_: Caller): Refusal | null {
 }
 
 /**
- * True when the guard of :order.v1/cancel holds.
+ * True when the guard of :order.v1/cancel holds. False for a value outside its type.
  */
 export function cancelEnabled(state_: Order, input_: Caller): boolean {
-  return cancelRefusal(state_, input_) === null;
+  return validateOrder(state_) === null && validateCaller(input_) === null && cancelRefusal(state_, input_) === null;
 }
 
 /**
@@ -229,10 +230,10 @@ export function payRefusal(state_: Order, input_: Payment): Refusal | null {
 }
 
 /**
- * True when the guard of :order.v1/pay holds.
+ * True when the guard of :order.v1/pay holds. False for a value outside its type.
  */
 export function payEnabled(state_: Order, input_: Payment): boolean {
-  return payRefusal(state_, input_) === null;
+  return validateOrder(state_) === null && validatePayment(input_) === null && payRefusal(state_, input_) === null;
 }
 
 /**
@@ -258,10 +259,10 @@ export function shipRefusal(state_: Order, input_: Caller): Refusal | null {
 }
 
 /**
- * True when the guard of :order.v1/ship holds.
+ * True when the guard of :order.v1/ship holds. False for a value outside its type.
  */
 export function shipEnabled(state_: Order, input_: Caller): boolean {
-  return shipRefusal(state_, input_) === null;
+  return validateOrder(state_) === null && validateCaller(input_) === null && shipRefusal(state_, input_) === null;
 }
 
 /**

@@ -177,9 +177,9 @@ func OrderV1CancelRefusal(s OrderV1Order, in OrderV1Caller) Refusal {
 	return RefusalNone
 }
 
-// OrderV1CancelEnabled reports whether the guard holds.
+// OrderV1CancelEnabled reports whether the guard holds. It is false for a value outside its type.
 func OrderV1CancelEnabled(s OrderV1Order, in OrderV1Caller) bool {
-	return OrderV1CancelRefusal(s, in) == RefusalNone
+	return s.Validate() == nil && in.Validate() == nil && OrderV1CancelRefusal(s, in) == RefusalNone
 }
 
 // OrderV1CancelStatus is the update of status: the value it takes when the step is taken.
@@ -217,9 +217,9 @@ func OrderV1PayRefusal(s OrderV1Order, in OrderV1Payment) Refusal {
 	return RefusalNone
 }
 
-// OrderV1PayEnabled reports whether the guard holds.
+// OrderV1PayEnabled reports whether the guard holds. It is false for a value outside its type.
 func OrderV1PayEnabled(s OrderV1Order, in OrderV1Payment) bool {
-	return OrderV1PayRefusal(s, in) == RefusalNone
+	return s.Validate() == nil && in.Validate() == nil && OrderV1PayRefusal(s, in) == RefusalNone
 }
 
 // OrderV1PayPaid is the update of paid: the value it takes when the step is taken.
@@ -257,9 +257,9 @@ func OrderV1ShipRefusal(s OrderV1Order, in OrderV1Caller) Refusal {
 	return RefusalNone
 }
 
-// OrderV1ShipEnabled reports whether the guard holds.
+// OrderV1ShipEnabled reports whether the guard holds. It is false for a value outside its type.
 func OrderV1ShipEnabled(s OrderV1Order, in OrderV1Caller) bool {
-	return OrderV1ShipRefusal(s, in) == RefusalNone
+	return s.Validate() == nil && in.Validate() == nil && OrderV1ShipRefusal(s, in) == RefusalNone
 }
 
 // OrderV1ShipStatus is the update of status: the value it takes when the step is taken.

@@ -167,6 +167,22 @@
         (is (= {:outcome :invalid :part :state :problem {:problem :missing-field :field :at}}
                (step :gate/load {:phase :paused} {})))))))
 
+(deftest no-guard-holds-for-a-value-outside-its-type
+  (gate/with-core (text-of :counter)
+    (fn [core]
+      (doseq [enabled ["bump-enabled" "close-enabled"]]
+        (testing enabled
+          (are [answer state input] (= answer ((core enabled) state input))
+            true {:status :open :count 0} {:step 1}
+            false nil {:step 1}
+            false {:status :open :count 0} nil
+            false nil nil
+            false {} {}
+            false {:status :open} {:step 1}
+            false {:status :open :count -1} {:step 1}
+            false {:status :open :count 0 :owner "a"} {:step 1}
+            false {:status :open :count 0} {:step 2}))))))
+
 (deftest a-next-state-outside-the-type-is-answered-as-invalid
   (let [unlimited (update-in (go-fixtures/counter-spec)
                              [:machines :counter/m :transitions :counter/bump :guard]
@@ -256,6 +272,9 @@
     "#{:open :closed}" "#{:open}"
     "(not (contains? value* :count))" "false"
     "(not= {} (dissoc value* :status :count))" "false"
+    ;; a guard asked of a value outside its type
+    "(and (nil? (validate-state state*))" "(and true"
+    "(nil? (validate-bump-input input*))" "true"
     ;; the dispatch of step
     ":counter/close (close state* input*)" ":counter/close (bump state* input*)"
     "{:problem :unknown-transition}" "nil"))
@@ -319,6 +338,16 @@
     :leap 3
     ;; the guards of the publication keep every step inside the type
     :publish 0))
+
+(deftest the-gate-answer-says-when-the-near-cases-reached-the-cap
+  (are [machine capped?] (= capped? (:capped? (gate/check! (text-of machine)
+                                                          ((first (machines machine)))
+                                                          (planned machine) (exported machine))))
+    ;; a check scope that every comparison stays inside
+    :leap false
+    :publish false
+    ;; the walk's slack of 2000 over a million values needs more than the cap
+    :walk true))
 
 (deftest a-text-that-does-not-load-is-refused
   (are [machine right wrong] (let [text (text-of machine)

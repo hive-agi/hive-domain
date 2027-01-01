@@ -18,7 +18,9 @@
             [hive-spi.schema.derive :as derive]
             [hive-spi.schema.registry :as registry]
             [hive-spi.schema.typed :as typed]
-            [hive-domain.law-parameter :as law-parameter]))
+            [hive-domain.law-parameter :as law-parameter]
+            [hive-domain.lower.liveness :as liveness]
+            [hive-domain.lower.obligation-id :as oid]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -231,7 +233,7 @@
    (fn [{:keys [domain law expression] law-id :law/id}]
      (let [methods (when (= :relation (:kind law))
                      (binding-methods domain law-id))
-           types (:types domain)
+           types (bounds/raised (:types domain))
            paths (expr/read-paths expression)
            ;; A relation's variables are typed per method; only declared
            ;; parameters are encoded, so every method agrees on the table.
@@ -259,11 +261,13 @@
                                             (ansatz/paths (:obligation obligation))))
                   obligation)}))
    ;; A machine with declared transitions carries the inductive obligations of
-   ;; its invariants: the initial state, and one step per transition and input.
+   ;; its invariants (the initial state and one step per transition and input)
+   ;; and the ranking obligations of its temporal laws.
    :facet/machine
    (fn [{:keys [domain machine laws] machine-id :machine/id}]
-     (let [obligations (inductive/obligations (:types domain) machine-id
-                                              machine laws)]
+     (let [safety (inductive/obligations (:types domain) machine-id machine laws)
+           ranking (liveness/obligations domain machine-id machine laws)
+           obligations (oid/distinct-index safety ranking)]
        (when (seq obligations)
          {:ansatz {:backend :ansatz
                    :kind :inductive

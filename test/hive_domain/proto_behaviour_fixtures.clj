@@ -45,12 +45,25 @@
                                  (rest (schema-of spec type-id))))
          "}\n")))
 
-(defn- field-line [spec number [field schema]]
+(defn- int-range
+  "`[min max]` of an integer schema with exactly those two bounds, else nil."
+  [schema]
+  (when (and (vector? schema) (= :int (first schema)) (= 2 (count schema))
+             (= #{:min :max} (set (keys (second schema)))))
+    ((juxt :min :max) (second schema))))
+
+(defn- field-line
+  "An integer range is a buf.validate rule. What no rule says, a named type or
+   an enum of integers, stays a `domain_schema`: those lines are the fixtures of
+   that deprecated option."
+  [spec number [field schema]]
   (if (and (keyword? schema) (enum-type? spec schema))
     (str "  " (pascal schema) " " (snake field) " = " number ";\n")
     (str "  int64 " (snake field) " = " number
-         (when-not (= :int schema)
-           (str " [(hive.domain.v1.domain_schema) = " (edn-literal schema) "]"))
+         (if-let [[lo hi] (int-range schema)]
+           (str " [(buf.validate.field).int64 = {gte: " lo ", lte: " hi "}]")
+           (when-not (= :int schema)
+             (str " [(hive.domain.v1.domain_schema) = " (edn-literal schema) "]")))
          ";\n")))
 
 (defn- message-block [spec type-id]
@@ -115,12 +128,15 @@
   "Proto source declaring `spec` (normalized, one machine `machine-id`).
    `invariant-states` is what :invariant-states would enumerate."
   [spec machine-id invariant-states]
-  (let [type-ids (sort (keys (:types spec)))]
+  (let [type-ids (sort (keys (:types spec)))
+        blocks (str/join "\n" (concat (map #(enum-block spec %) (filter #(enum-type? spec %) type-ids))
+                                      (map #(message-block spec %) (filter #(map-type? spec %) type-ids))
+                                      [(service-block spec machine-id invariant-states)]))]
     (str "// Generated from the hive-domain example by\n"
          "// hive-domain.proto-behaviour-fixtures/render. Edit the example, not this.\n"
          "syntax = \"proto3\";\n\n"
          "package " (namespace machine-id) ";\n\n"
+         (when (str/includes? blocks "(buf.validate.field)")
+           "import \"buf/validate/validate.proto\";\n")
          "import \"hive/domain/v1/options.proto\";\n\n"
-         (str/join "\n" (concat (map #(enum-block spec %) (filter #(enum-type? spec %) type-ids))
-                                (map #(message-block spec %) (filter #(map-type? spec %) type-ids))
-                                [(service-block spec machine-id invariant-states)])))))
+         blocks)))

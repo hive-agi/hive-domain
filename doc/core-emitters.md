@@ -36,6 +36,10 @@ emits, and a change to one language releases one jar. All of them live in this
 repository, because a change of the port has to be tested against each of them in
 the same commit.
 
+The jars of JavaScript and Python also write the messages and operations of a wire plan,
+`hive-domain.emit.wire.js` and `hive-domain.emit.wire.python`. That is no core of a
+machine and has no keyword here; see the README of each module.
+
 ## What `emit!` has shown when it writes a file
 
 The gate runs the generated text itself, not a description of it, and compares
@@ -43,8 +47,13 @@ each answer with the model:
 
 - every exported case: each reachable state of the check scope with each input;
 - a sample of cases outside the check scope, counted by `:drawn`: from exported
-  cases, one field at a time is moved to both sides of each comparison the machine
-  makes, and values are spread over each type;
+  cases, each field a comparison reads is moved by the gap between its two sides, and by
+  the gap divided by the factor of the field and rounded to both sides, then one
+  less and one more; the search starts again from each point it found, so a threshold
+  behind another one or a sum of fields is reached, and values are spread over
+  each type. It stops at `hive-domain.emit.web.probe/near-cases-limit` points, and
+  `:capped? true` in the gate answer says the limit was reached. The points beside
+  the starting points are all asked, also then;
 - each invariant on its own, for every state of the validity table and for the
   drawn states;
 - steps out of the state type, which the text must answer as `:invalid` with part
@@ -54,11 +63,11 @@ each answer with the model:
   type.
 
 It does not show that the model is right: `prove` and the model check do that.
-Outside the check scope it asks a sample, not every state. A wrong constant passes
-when it matters only behind another threshold that no exported case reaches
-(`5000 <= a and 7000 <= b`), or when its field has a factor (`3 * a <= 30000`). So
-does a text that is wrong only between two drawn values. A check scope in which
-every comparison goes both ways leaves nothing of this to the sample.
+Outside the check scope it asks a sample, not every state. A sample still misses
+a text that is wrong only between two drawn values, a comparison solved by a
+product of two fields, and a wrong constant that only the search past the cap
+would reach (`:capped? true`). A check scope in which every comparison goes both
+ways leaves nothing of this to the sample.
 
 `render` runs nothing and shows nothing.
 

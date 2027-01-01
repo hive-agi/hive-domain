@@ -53,8 +53,11 @@ declare -A distinct_count=() distinct_entry=()
 distinct_order=()
 problems=()
 re='^WARNING: (.*) at line [0-9]+(, column [0-9]+)? (.+)$'
+# What Java 24 and later say about the Closure compiler's own jar.
+jvm='^WARNING: (A terminally deprecated method in sun\.misc\.Unsafe has been called|sun\.misc\.Unsafe::[A-Za-z]+ (has been called by com\.google\.javascript\.jscomp\.|will be removed in a future release)|Please consider reporting this to the maintainers of class com\.google\.javascript\.jscomp\.)'
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in WARNING*) ;; *) continue ;; esac
+  if [[ "$line" =~ $jvm ]]; then continue; fi
   if [[ ! "$line" =~ $re ]]; then
     unlocated=$((unlocated + 1))
     problems+=("no location, counted as this repository's: $line")

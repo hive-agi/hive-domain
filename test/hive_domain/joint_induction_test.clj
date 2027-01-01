@@ -19,7 +19,8 @@
             [hive-domain.checker.ansatz]
             [hive-domain.evidence.joint :as joint]
             [clojure.string :as str]
-            [hive-domain.premise :as premise])
+            [hive-domain.premise :as premise]
+            [hive-domain.joint-retry :as joint-retry])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -77,18 +78,34 @@
 (def ^:private false-pair {"low" [:<= n 0] "mid" [:<= n 1]})
 (def ^:private true-pair {"floor" [:>= n 0] "roof" [:<= n 3]})
 
+(defn- holds-at?
+  "Truth of the lowered proposition `prop` with its one binder, `state_n`,
+   bound to `x`."
+  [prop x]
+  (letfn [(value [term]
+            (cond (symbol? term) x
+                  (seq? term) (let [[head a b] term]
+                                (({'+ + '- - '* *} head) (value a) (value b)))
+                  :else term))]
+    (let [[head a b c] prop]
+      (case head
+        => (or (not (holds-at? a x)) (holds-at? b x))
+        And (and (holds-at? a x) (holds-at? b x))
+        Or (or (holds-at? a x) (holds-at? b x))
+        Not (not (holds-at? a x))
+        (({'= = '< < '<= <= '> > '>= >=} head) (value b) (value c))))))
+
 (defn- oracle
-  "A backend that decides each obligation of `artifact` by evaluating it at
-   every state of the counter's type: what a complete kernel would answer."
-  [artifact]
-  (let [declared (merge (proof/obligations artifact) (proof/machine-obligations artifact))]
-    {:prove (fn [{:keys [law] :as lowered}]
-              (let [expression (get-in declared [law :expression])]
-                (if (every? #(true? (expr/evaluate expression {:state {:n %}})) (range 4))
-                  (assoc (select-keys lowered [:theorem :params :prop :tactics])
-                         :status :proven :artifact "sha256:oracle")
-                  {:status :refused :reason :kernel-refused :error "counterexample"})))
-     :verify (fn [_] true)}))
+  "A backend that decides the theorem it is GIVEN at every value of the
+   counter: what a complete kernel would answer. It takes the artifact the
+   live backend is built without."
+  [_artifact]
+  {:prove (fn [{:keys [prop] :as lowered}]
+            (if (every? #(holds-at? prop %) (range -1 6))
+              (assoc (select-keys lowered [:theorem :params :prop :tactics])
+                     :status :proven :artifact "sha256:oracle")
+              {:status :refused :reason :kernel-refused :error "counterexample"}))
+   :verify (fn [_] true)})
 
 (defn- pipeline
   "Compile, prove, bundle, audit and rule on `spec`; `backend-of` answers the
@@ -164,9 +181,11 @@
                          (assoc backend :prove #(if (of-vac (:law %))
                                                   {:status :refused :reason :kernel-refused :error "no"}
                                                   (prove %)))))
-            {:keys [report]} (pipeline (beside-a-vacuous-one "ref") refusing)]
-        (is (= {:status :open :obligations 2 :assumes-unproven [:ref/vac]}
-               (:ref/good report)))))))
+            {:keys [report bundle]} (pipeline (beside-a-vacuous-one "ref") refusing)]
+        (is (= :open (get-in report [:ref/vac :status])))
+        (testing "when it is not, the other has to be proven without it"
+          (is (= {:status :proven :obligations 2} (:ref/good report)))
+          (is (= #{:ref/good} (assumptions-of bundle :ref/good))))))))
 
 (deftest the-entry-and-the-failure-name-the-sibling-not-the-invariant
   (let [{:keys [bundle verdict]} (pipeline (assoc-in (counter "why" false-pair up)
@@ -413,6 +432,30 @@
      :assumed-only (filter #(empty? (get-in report [% :failing])) refuted)
      :proven (count (filter #(= :proven (:status %)) (vals report)))}))
 
+(defn- largest-inductive-set
+  "The largest set of the invariants of a counter whose members hold at n = 0
+   and are kept by every step from a state where all of them hold, by trying
+   every subset at every state of the type."
+  [artifact]
+  (let [{:keys [transitions]} (get-in artifact [:machines :generated/machine])
+        holds? (fn [id x] (expr/holds? (get-in artifact [:laws id :expression])
+                                       {:state {:n x}}))
+        steps (for [x (range 4)
+                    {:keys [guard updates]} (vals transitions)
+                    :let [env {:state {:n x} :input {:by 1}}
+                          y (expr/evaluate (:n updates) env)]
+                    :when (and (expr/holds? guard env) (<= 0 y 3))]
+                [x y])
+        inductive? (fn [ids]
+                     (and (every? #(holds? % 0) ids)
+                          (every? (fn [[x y]]
+                                    (or (not-every? #(holds? % x) ids)
+                                        (every? #(holds? % y) ids)))
+                                  steps)))
+        subsets (reduce (fn [found id] (into found (map #(conj % id)) found))
+                        [#{}] (keys (:laws artifact)))]
+    (apply max-key count (filter inductive? subsets))))
+
 (deftest an-invariant-exploration-refutes-is-never-proven
   (let [found (mapv #(judged (gen/generate gen-counter 30 %)) (range 300))]
     (is (= [] (mapv :spec (filter (comp seq :false-proofs) found))))
@@ -421,6 +464,177 @@
           "false siblings would have let refuted invariants through")
       (is (<= 20 (count (filter (comp pos? :proven) found)))
           "some invariants are proven"))))
+
+(deftest every-invariant-that-can-be-proven-is
+  (let [found (for [seed (range 300)
+                    :let [artifact (domain/compile-unchecked
+                                    (domain/normalize (gen/generate gen-counter 30 seed)))
+                          calls (atom 0)
+                          backend (update (oracle artifact) :prove
+                                          (fn [prove] (fn [x] (swap! calls inc) (prove x))))
+                          report (-> (proof/prove! artifact backend)
+                                     (get-in [:report :assurance :inductive :generated/machine]))
+                          laws (count (:laws artifact))
+                          steps (count (get-in artifact [:machines :generated/machine
+                                                         :transitions]))
+                          first-round (+ laws (count (proof/machine-obligations artifact)))
+                          spent @calls
+                          proven #(set (keep (fn [[id row]] (when (= :proven (:status row)) id)) %))
+                          once (-> (proof/prove! artifact backend {:retry-limit 0})
+                                   (get-in [:report :assurance :inductive :generated/machine]))]]
+                {:seed seed
+                 :missed? (not= (largest-inductive-set artifact) (proven report))
+                 :lost (remove (proven report) (proven once))
+                 :false-once (filter (proven once) (refuted-by-exploration artifact))
+                 :retries (- spent first-round)
+                 :bound (quot (* steps laws (dec laws)) 2)})]
+    (is (= [] (map :seed (filter :missed? found))))
+    (testing "what one round proves is true, and the retry loses none of it"
+      (is (= [] (mapcat :lost found)))
+      (is (= [] (mapcat :false-once found))))
+    (is (every? #(<= 0 (:retries %) (:bound %)) found))
+    (is (<= 20 (count (filter (comp pos? :retries) found))) "some machines need a retry")))
+
+(defn- forgetful
+  "The `oracle`, giving up on about one theorem in four that holds, by its name
+   and `seed`: a solver may close a step under some hypotheses and run out of
+   budget on the same step under fewer."
+  [artifact seed]
+  (update (oracle artifact) :prove
+          (fn [prove]
+            (fn [{:keys [theorem] :as lowered}]
+              (if (zero? (mod (hash [seed (str theorem)]) 4))
+                {:status :error :error "omega work budget exhausted"}
+                (prove lowered))))))
+
+(deftest a-solver-that-gives-up-costs-proofs-and-never-soundness
+  (let [found (for [seed (range 300)
+                    :let [artifact (domain/compile-unchecked
+                                    (domain/normalize (gen/generate gen-counter 30 seed)))
+                          backend (forgetful artifact seed)
+                          run (fn [limit]
+                                (let [bundle (evidence/bundle
+                                              (proof/prove! artifact backend {:retry-limit limit})
+                                              {:module "joint"})]
+                                  {:audit (evidence/audit bundle)
+                                   :declared (evidence/declaration-mismatches
+                                              (:domain artifact) bundle)
+                                   :stale (remove #{:valid}
+                                                  (vals (proof/reverify artifact backend
+                                                                        (:certificates bundle))))
+                                   :proven (set (keep (fn [[id {:keys [status]}]]
+                                                        (when (= :proven status) id))
+                                                      (get-in bundle [:machines :generated/machine
+                                                                      :invariants])))}))
+                          [once again] (map run [0 1000])
+                          refuted (refuted-by-exploration artifact)]]
+                {:false-proofs (mapcat #(filter (:proven %) refuted) [once again])
+                 :lost (remove (:proven again) (:proven once))
+                 :won (remove (:proven once) (:proven again))
+                 :unsupported (mapcat (juxt :audit :declared :stale) [once again])})]
+    (is (= [] (mapcat :false-proofs found)))
+    (is (= [] (mapcat :lost found)))
+    (is (every? empty? (mapcat :unsupported found)) "the readers apply the rule prove! does")
+    (is (<= 20 (count (mapcat :won found))) "the retry finds proofs")))
+
+(def ^:private waiting-for-low
+  "`low` is not inductive; the other two are, without it."
+  {"low" [:<= n 0] "floor" [:>= n 0] "roof" [:<= n 3]})
+
+(deftest the-retry-stops-at-its-limit-and-the-bundle-says-so
+  (let [artifact (domain/compile-domain (counter "stop" waiting-for-low up))
+        calls (atom 0)
+        backend (update (oracle artifact) :prove (fn [prove] #(do (swap! calls inc) (prove %))))
+        run (fn [limit]
+              (reset! calls 0)
+              (let [bundle (evidence/bundle (proof/prove! artifact backend {:retry-limit limit})
+                                            {:module "joint"})]
+                {:calls @calls
+                 :bundle bundle
+                 :report (get-in bundle [:inductive :stop/machine])}))
+        one-round (:calls (run 0))
+        why (fn [limit] {:reason :retry-limit :limit limit :spent 0 :needed 2})]
+    (testing "a round is started whole or not at all"
+      (doseq [limit [0 1]
+              :let [{:keys [calls report bundle]} (run limit)]]
+        (is (= one-round calls))
+        (is (= {:status :open :obligations 2 :assumes-unproven [:stop/low]
+                :retry-stopped (why limit)}
+               (:stop/floor report) (:stop/roof report)))
+        (is (not (contains? (:stop/low report) :retry-stopped)) "it failed by itself")
+        (is (= [] (evidence/audit bundle)))
+        (is (str/includes? (last (joint/open-lines bundle)) (pr-str (why limit))))))
+    (testing "at the attempts it needs it is not stopped"
+      (let [{:keys [calls report]} (run 2)]
+        (is (= (+ 2 one-round) calls))
+        (is (= {:status :proven :obligations 2} (:stop/floor report) (:stop/roof report)))))))
+
+(deftest the-limit-counts-the-attempts-of-every-round
+  ;; Each round refutes one more bound: 3, then 2, then 1 attempts.
+  (let [bounds (into {} (map (fn [k] [(str "at-most-" k) [:<= n k]])) (range 4))
+        artifact (domain/compile-domain (counter "chain" bounds up))
+        rows (fn [limit]
+               (-> (proof/prove! artifact (oracle artifact) {:retry-limit limit})
+                   (get-in [:report :assurance :inductive :chain/machine])))
+        stopped (fn [limit] (:retry-stopped (:chain/at-most-3 (rows limit))))]
+    (is (= {:reason :retry-limit :limit 4 :spent 3 :needed 2} (stopped 4)))
+    (is (= {:reason :retry-limit :limit 5 :spent 5 :needed 1} (stopped 5)))
+    (is (= {:chain/at-most-0 :open :chain/at-most-1 :open
+            :chain/at-most-2 :open :chain/at-most-3 :proven}
+           (update-vals (rows 6) :status)))))
+
+(deftest without-a-limit-the-default-applies
+  (let [artifact (domain/compile-domain (counter "default" true-pair up))
+        backend (oracle artifact)
+        limit-of (fn [& options]
+                   (let [seen (atom nil)]
+                     (with-redefs [joint-retry/settled (fn [_ _ limit results]
+                                                         (reset! seen limit)
+                                                         results)]
+                       (apply proof/prove! artifact backend options))
+                     @seen))]
+    (is (= [1000 1000 1000 1000]
+           [(limit-of) (limit-of nil) (limit-of {}) (limit-of {:retry-limit nil})]))
+    (is (= [0 7] [(limit-of {:retry-limit 0}) (limit-of {:retry-limit 7})]))))
+
+(deftest a-bundle-proven-again-is-held-to-the-hypotheses-it-records
+  (let [{:keys [artifact backend bundle audit verdict]}
+        (pipeline (counter "again" waiting-for-low up) oracle)
+        step (inductive/obligation-id :again/machine :again/roof ["step" :again/up 1])
+        verify #(select-keys (evidence/verify artifact backend %) [:ok? :reason])
+        recorded #(assoc-in bundle [:certificates step :assumes] %)]
+    (is (= [:again/floor :again/roof] (get-in bundle [:certificates step :assumes])))
+    (is (= [[] :verified {:ok? true :reason :verified}] [audit verdict (verify bundle)]))
+    (testing "a record of other invariants than the theorem was proven from is refused"
+      (doseq [other [[] [:again/roof] [:again/roof :again/floor] [:again/unknown]
+                     [:again/floor :again/roof :again/unknown]
+                     [:again/floor :again/low :again/roof] nil]]
+        (testing (pr-str other)
+          (is (= :unsupported (evidence/run-verdict (:domain artifact) (recorded other))))
+          (is (= {:ok? false :reason :unsupported} (verify (recorded other)))))))))
+
+(deftest a-refused-obligation-is-not-stated-again-for-a-certificate
+  (let [obligation {:law :r/step :machine :r/machine :assumes [:r/a :r/b]
+                    :status :ready-to-lower}
+        again (assoc obligation :assumes [:r/a])
+        restate (constantly {:r/step again})
+        certificate {:assumes [:r/a]}
+        refused (assoc obligation :status :unsupported)]
+    (is (= again (inductive/as-assumed restate obligation certificate)))
+    (is (= refused (inductive/as-assumed restate refused certificate)))))
+
+(deftest the-retry-and-its-readers-leave-out-the-same-vacuous-invariant
+  (let [failing-too (-> (beside-a-vacuous-one "vacuous")
+                        (assoc-in [:laws :vacuous/low]
+                                  {:kind :invariant :params {:state :vacuous/state}
+                                   :assert [:<= n 0] :targets #{:ansatz}})
+                        (update-in [:machines :vacuous/machine :invariants] conj :vacuous/low))
+        {:keys [statuses audit verdict artifact backend bundle]} (pipeline failing-too oracle)]
+    (is (= {:vacuous/good :proven :vacuous/low :unproven :vacuous/vac :unproven} statuses))
+    (is (= #{:vacuous/good} (assumptions-of bundle :vacuous/good)))
+    (is (= [[] :verified] [audit verdict]))
+    (is (= {:ok? true :reason :verified}
+           (select-keys (evidence/verify artifact backend bundle) [:ok? :reason])))))
 
 ;; --- the real kernel -------------------------------------------------------------
 

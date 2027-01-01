@@ -190,18 +190,25 @@
 
 (defn- invalid-rows
   "The transition and `step` answer the problem of a state or an input outside
-   its type, the state first."
-  [state-record {:keys [id name input-record]}]
+   its type, the state first, and the guard does not hold there, not even beside
+   a good one."
+  [state-record {:keys [id name enabled-name input-record]}]
   (let [state (object :name state-record (base-value state-record))
-        input (object :name input-record (base-value input-record))]
-    (for [[part args problem]
-          (concat (for [[value problem] (violations :name state-record)]
-                    ["state" [value nil] problem])
-                  (for [[value problem] (violations :name input-record)]
-                    ["input" [state value] problem])
-                  [["state" [nil input] {"problem" "not-a-map"}]])
-          [target all-args] [[name args] ["step" (into [id] args)]]]
-      (row target all-args {"outcome" "invalid" "part" part "problem" problem}))))
+        input (object :name input-record (base-value input-record))
+        states (violations :name state-record)
+        inputs (violations :name input-record)]
+    (concat
+     (for [[part args problem]
+           (concat (for [[value problem] states]
+                     ["state" [value nil] problem])
+                   (for [[value problem] inputs]
+                     ["input" [state value] problem])
+                   [["state" [nil input] {"problem" "not-a-map"}]])
+           [target all-args] [[name args] ["step" (into [id] args)]]]
+       (row target all-args {"outcome" "invalid" "part" part "problem" problem}))
+     (for [args (concat (map (fn [[value]] [value input]) states)
+                        (map (fn [[value]] [state value]) inputs))]
+       (row enabled-name args false)))))
 
 (defn- machine-rows [{:keys [initial state-record] :as plan}]
   (let [state (object :name state-record initial)]

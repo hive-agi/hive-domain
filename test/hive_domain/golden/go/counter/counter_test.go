@@ -124,6 +124,9 @@ func TestCounterBumpRefusesValuesOutsideTheType(t *testing.T) {
 		if _, _, err := CounterBump(c.s, c.in); err == nil {
 			t.Errorf("step accepts %+v, outside the type", c)
 		}
+		if CounterBumpEnabled(c.s, c.in) {
+			t.Errorf("Enabled holds for %+v, outside the type", c)
+		}
 	}
 }
 
@@ -140,6 +143,9 @@ func TestCounterCloseRefusesValuesOutsideTheType(t *testing.T) {
 	} {
 		if _, _, err := CounterClose(c.s, c.in); err == nil {
 			t.Errorf("step accepts %+v, outside the type", c)
+		}
+		if CounterCloseEnabled(c.s, c.in) {
+			t.Errorf("Enabled holds for %+v, outside the type", c)
 		}
 	}
 }

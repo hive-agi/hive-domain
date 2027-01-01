@@ -7,7 +7,8 @@
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.test.check.generators :as gen]
             [clojure.walk :as walk]
-            [hive-domain.compat-oracle :as oracle]))
+            [hive-domain.compat-oracle :as oracle]
+            [hive-domain.compat.call :as call]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -227,3 +228,43 @@
     (doseq [[fault {:keys [pair hit] :as found}] hits]
       (is (nil? hit) (pr-str fault (select-keys found [:first :count])
                              (walk/postwalk #(if (map? %) (dissoc % :types) %) pair) hit)))))
+
+(def ^:private gen-resting-pair
+  "A pair whose answer can rest on the caller's precondition: the provider ties
+   its result or the state to the parameter, or leaves the state open."
+  (gen/let [type-id (gen/elements [:t/int :t/mid])
+            frame (gen/elements [nil #{:n}])
+            bound (gen/choose 1 3)
+            shift (gen/choose -1 1)
+            pre-read (gen/elements [(v :x) (v :x) (v :n) [:+ (v :x) (v :n)]])
+            beside (gen/elements [true [:>= (v :n) 1] [:<= (v :x) 3]])
+            post-read (gen/elements [(v :result) (v :x) (v :n) [:+ (v :x) (v :n)]])
+            promise (gen/elements [true [:= (v :result) (v :x)] [:>= (v :result) (v :x)]
+                                   [:= (v :n) (v :x)] [:= (v :n) (v :old/n)]
+                                   [:>= (v :n) (v :old/n)] [:>= (v :n) 0]])]
+    {:required (contract {:x type-id} frame nil [:and [:>= pre-read bound] beside]
+                         [:>= post-read (+ bound shift)])
+     :provided (contract {:x type-id} frame nil true promise)}))
+
+(defn- resting
+  "How many of `total` resting pairs are accepted, how many of those only for
+   what the precondition says, and the first accepted one that does not fit."
+  [total]
+  (reduce (fn [found i]
+            (let [pair (gen/generate gen-resting-pair 30 i)]
+              (cond-> found
+                (oracle/accepted? pair)
+                (-> (update :accepted inc)
+                    (update :resting + (if (oracle/accepted? (assoc-in pair [:required :pre] true)) 0 1))
+                    (update :wrong #(or % (when-let [hit (oracle/hit pair)] [pair hit])))))))
+          {:accepted 0 :resting 0 :wrong nil}
+          (range total)))
+
+(deftest what-is-carried-past-the-call-is-still-true-there
+  (let [{:keys [resting wrong]} (resting 1500)]
+    (is (nil? wrong))
+    (is (< 50 resting) "enough pairs rest on the precondition"))
+  (testing "a premise that kept what is said of the state would be caught"
+    (let [kept call/kept]
+      (with-redefs [call/kept (fn [pre _ names] (kept pre (constantly true) names))]
+        (is (some? (:wrong (resting 1500))))))))

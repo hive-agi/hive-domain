@@ -80,8 +80,9 @@
        "}"]))))
 
 (defn- step-limits-test
-  "The test that the step of `t` answers an error, never a next state, for a
-   state or an input outside its type; nil when neither type has a limit."
+  "The test that the step of `t` answers an error, never a next state, and its
+   guard does not hold, for a state or an input outside its type; nil when
+   neither type has a limit."
   [{:keys [go-name state-record input-record]} {:keys [state input]}]
   (let [rows (concat (map #(vector % (value-literal input-record input)) (violations state-record state))
                      (map #(vector (value-literal state-record state) %) (violations input-record input)))]
@@ -96,6 +97,9 @@
         ["\t} {"
          (str "\t\tif _, _, err := " go-name "(c.s, c.in); err == nil {")
          "\t\t\tt.Errorf(\"step accepts %+v, outside the type\", c)"
+         "\t\t}"
+         (str "\t\tif " go-name "Enabled(c.s, c.in) {")
+         "\t\t\tt.Errorf(\"Enabled holds for %+v, outside the type\", c)"
          "\t\t}"
          "\t}"
          "}"])))))

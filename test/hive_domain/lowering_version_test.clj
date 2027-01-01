@@ -8,7 +8,8 @@
             [hive-domain.evidence.monotone :as monotone]
             [hive-domain.lower.version :as version]
             [hive-domain.machine :as machine]
-            [hive-domain.proof :as proof]))
+            [hive-domain.proof :as proof]
+            [hive-domain.evidence-test :as tank]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -86,6 +87,20 @@
     (is (= :verified (evidence/run-verdict bundle) (evidence/run-verdict spec bundle)))
     (is (= (dissoc bundle :lowering/version) (dissoc old :lowering/version)))
     (is (= :stale (evidence/status spec old)))
+    (is (= :assurance-stale (evidence/run-verdict old) (evidence/run-verdict spec old)))))
+
+(deftest a-model-checked-temporal-law-of-a-version-one-bundle-is-stale
+  ;; 0.5.3 and older wrote bundle version 1, and their model check could pass a
+  ;; false temporal law of a machine with fair moves.
+  (let [spec (domain/normalize tank/spec)
+        artifact (domain/compile-domain spec)
+        machine (key (first (:machines artifact)))
+        checked {:verdict :ok :distinct-states 4
+                 :laws (get-in spec [:machines machine :liveness])}
+        bundle (evidence/bundle artifact {:module "tank" :model-checks {machine checked}})
+        old (assoc bundle :bundle/version 1)]
+    (is (= [:model-checked] (map :status (vals (get-in old [:machines machine :liveness])))))
+    (is (= [:current :stale] (map #(evidence/status spec %) [bundle old])))
     (is (= :assurance-stale (evidence/run-verdict old) (evidence/run-verdict spec old)))))
 
 (deftest a-fresh-bundle-and-its-stamp-carry-the-version

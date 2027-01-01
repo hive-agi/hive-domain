@@ -19,8 +19,8 @@
             [hive-domain.emit.web.python.replay :as replay]
             [jsonista.core :as json]
             [hive-domain.emit.web.evidence :as evidence]
-            [hive-domain.emit.web.python.source :as source]
-            [clojure.string :as str])
+            [hive-domain.emit.web.python.module :as module]
+            [hive-domain.emit.web.python.source :as source])
   (:import [com.fasterxml.jackson.core JsonProcessingException]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -41,25 +41,32 @@
        (catch JsonProcessingException _no-verdict nil)))
 
 (defn- version!
-  "The Python version a passed run of `total` rows states, or its refusal."
-  [total module {:keys [out] :as answer}]
+  "The Python version a passed run of `total` rows states, or the refusal of the
+   emitter `emitter-id`."
+  [emitter-id total module {:keys [out] :as answer}]
   (let [{:keys [replayed version step failures lines]} (verdict-of out)]
     (cond
       (= total replayed) version
-      (= "version" step) (port/refuse! :python/core :python/gate-unavailable
+      (= "version" step) (port/refuse! emitter-id :python/gate-unavailable
                                        {:program "python3" :version version
                                         :needs source/oldest-python})
-      (= "module" step) (port/refuse! :python/core :python/invalid-module
+      (= "module" step) (port/refuse! emitter-id :python/invalid-module
                                       {:module module :lines lines})
-      :else (port/refuse! :python/core :python/gate-refused
+      :else (port/refuse! emitter-id :python/gate-refused
                           {:step (if step (keyword step) :answer)
                            :failures failures
                            :lines (vec (or lines (host/output-lines answer)))}))))
 
-(defn- top-package
-  "The first name of the module the options ask for."
-  [{:keys [module]}]
-  (first (str/split (str module) #"\.")))
+(defn replay!
+  "Run `replay.py`, one of `files` `{name text}`, beside the others, and answer the
+   Python version it states once it has replayed `total` rows. Throws the refusal
+   of the emitter `emitter-id`, which writes `module`."
+  [emitter-id module total files]
+  (let [python (host/program! emitter-id "python3")
+        argv [python "-I" "-B" "-X" "utf8" "-W" "error" "replay.py"
+              source/oldest-python (module/top-package module)]]
+    (host/with-directory files
+      #(version! emitter-id total module (host/run-program! emitter-id argv % {})))))
 
 (defn check!
   "Replay the text of `built`, what `hive-domain.emit.web.port/ICoreEmitter` hands
@@ -69,19 +76,16 @@
    those out of the state type: at 0 the check of the next state was never seen to
    refuse."
   [{:keys [compiled texts plan export options]}]
-  (let [python (python!)
-        evidence (evidence/evidence compiled plan export)
-        rows (vec (replay/rows plan export evidence))
-        argv [python "-I" "-B" "-X" "utf8" "-W" "error" "replay.py"
-              source/oldest-python (top-package options)]]
-    (host/with-directory {"core.py" (:python texts)
-                          "rows.json" (json/write-value-as-string rows)
-                          "replay.py" (slurp (io/resource runner-resource))}
-      (fn [dir]
-        (let [answer (host/run-program! :python/core argv dir {})]
-          {:host :python
-           :version (version! (count rows) (:module options) answer)
-           :cases (count (:cases export))
-           :drawn (count (:cases evidence))
-           :exits (count (:exits evidence))
-           :checks (count rows)})))))
+  (python!)
+  (let [evidence (evidence/evidence compiled plan export)
+        rows (vec (replay/rows plan export evidence))]
+    {:host :python
+     :version (replay! :python/core (:module options) (count rows)
+                       {"core.py" (:python texts)
+                        "rows.json" (json/write-value-as-string rows)
+                        "replay.py" (slurp (io/resource runner-resource))})
+     :cases (count (:cases export))
+     :drawn (count (:cases evidence))
+     :exits (count (:exits evidence))
+     :checks (count rows)
+     :capped? (:capped? evidence)}))

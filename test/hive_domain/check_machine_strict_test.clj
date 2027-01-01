@@ -119,9 +119,10 @@
   (testing "every machine explored to the end: complete"
     (is (= {:status :complete} (:exploration (domain/check counter)))))
   (testing "the limit cut the exploration short: partial, naming the machine"
-    (let [{:keys [valid? exploration undeclared-dead-ends]}
+    (let [{:keys [errors exploration undeclared-dead-ends]}
           (domain/check counter {:exploration-limit 2})]
-      (is (true? valid?) "a bound is not a defect of the domain")
+      (is (= #{:law-not-decided} (set (map :reason errors)))
+          "a law the walk did not finish is not called kept")
       (is (= :incomplete (get-in undeclared-dead-ends [:counter/machine :status])))
       (is (= {:status :partial :incomplete [:counter/machine]} exploration))))
   (testing "a machine with transitions that could not be explored: partial"

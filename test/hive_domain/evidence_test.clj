@@ -6,6 +6,8 @@
             [hive-domain.evidence :as evidence]
             [hive-domain.mutate :as mutate]
             [hive-domain.proof :as proof]
+            [hive-domain.lower.inductive :as inductive]
+            [hive-domain.lower.ansatz :as ansatz]
             [hive-test.trifecta :refer [deftrifecta]]
             [malli.core :as m])
   (:import [java.nio.file Files]
@@ -71,13 +73,17 @@
   [store refuse]
   (proof/ansatz-backend (kernel store refuse)))
 
+(def low-theorems
+  #{(ansatz/theorem-symbol :tank/low)
+    (ansatz/theorem-symbol (inductive/obligation-id :tank/machine :tank/low ["step" :tank/move 1]))})
+
 (defn- artifact
   "The tank artifact proven by `backend*`, whose store is `store`."
   [store]
   (proof/prove! @compiled (proof/ansatz-backend
                            (assoc (kernel store #{})
                                   :prover (fn [theorem _ _ _]
-                                            (when (re-find #"^tank_low$|low_kstep" (str theorem))
+                                            (when (low-theorems theorem)
                                               "omega failed"))))))
 
 (defn- temp-dir []
@@ -123,11 +129,13 @@
         machine (get-in bundle [:machines :tank/machine])]
     (is (nil? (evidence/explain bundle)) (pr-str (evidence/explain bundle)))
     (is (= [] (evidence/audit bundle)))
-    (testing "certificates that assume an unproven sibling prove nothing"
+    (testing "an inductive invariant is proven from its certificates, without the
+              sibling that is not"
       (let [entry (get-in machine [:invariants :tank/conserved])]
-        (is (= :unproven (:status entry)))
-        (is (= [:tank/low] (get-in bundle [:inductive :tank/machine :tank/conserved
-                                           :assumes-unproven])))
+        (is (= :proven (:status entry)))
+        (is (= #{:tank/conserved}
+               (into #{} (mapcat #(get-in bundle [:certificates % :assumes]))
+                     (:obligations entry))))
         (is (= 2 (count (:obligations entry))))
         (is (every? #(contains? (:certificates bundle) %) (:obligations entry)))))
     (testing "the invariant a step breaks is not proven"
@@ -283,11 +291,17 @@
                (set (keys (filter (comp #{:valid} val) (:certificates result))))))
         (is (zero? @searched))))
     (testing "a tampered certificate fails"
-      (let [id (first (keys (:certificates bundle)))
-            tampered (assoc-in bundle [:certificates id :prop] '(= Int 1 1))
-            result (evidence/verify artifact checking tampered)]
+      ;; one a :proven stamp rests on makes the stamp unsupported; one that no
+      ;; stamp rests on fails on replay
+      (doseq [[invariant status reason] [[:tank/conserved :proven :unsupported]
+                                         [:tank/low :unproven :certificate-failed]]
+              :let [entry (get-in bundle [:machines :tank/machine :invariants invariant])
+                    id (first (filter (:certificates bundle) (:obligations entry)))
+                    tampered (assoc-in bundle [:certificates id :prop] '(= Int 1 1))
+                    result (evidence/verify artifact checking tampered)]]
+        (is (= status (:status entry)))
         (is (false? (:ok? result)))
-        (is (= :certificate-failed (:reason result)))
+        (is (= reason (:reason result)))
         (is (= #{id} (set (keys (:failed result)))))
         (is (zero? @searched))))
     (testing "a certificate the kernel no longer holds fails"
@@ -324,7 +338,7 @@
                                  :tank/machine :tank/low :status])))
     (testing "a law without a certificate is not listed as proven"
       (let [forged (assoc-in bundle [:laws :tank/low :status] :proven)]
-        (is (= [:tank/conserved :tank/low]
+        (is (= [:tank/conserved]
                (get-in (evidence/fill-report blank forged)
                        [:report :assurance :proven])))
         (is (seq (evidence/audit forged)))))))

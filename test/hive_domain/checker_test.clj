@@ -18,7 +18,8 @@
             [hive-domain.core :as domain]
             [hive-domain.examples.todo :as todo]
             [hive-domain.proof :as proof]
-            [hive-domain.lower.inductive :as inductive]))
+            [hive-domain.lower.inductive :as inductive]
+            [hive-domain.recife-port :as recife-port]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -145,6 +146,34 @@
                                             :ports (counting-ports calls)})]
     (is (= 0 (count @calls)))
     (is (= [{:id law :verdict :not-proven :detail "no such obligation"}] (:results answer)))))
+
+(deftest the-tlc-checker-passes-no-law-that-tlc-was-not-given
+  (let [run "filter"
+        artifact (over-limit-twin run)
+        [bounded settled step] (map #(keyword run %) ["live-bounded" "open-eventually-settled-1"
+                                                      "frame-1.add-2.1"])
+        asked (fn [result & laws]
+                (with-redefs [recife-port/load-model-spec! (constantly {:init-state {} :components []})]
+                  (checker/check-machine-with
+                   {:checker :tlc :machine artifact :machine-id (keyword run "list")
+                    :properties laws :class-dir "src"
+                    :ports {:check (fn [spec run-model] (run-model spec))
+                            :run-model (constantly result)}})))
+        passed {:status :ok :details {:distinct-states 3}}
+        unknown (fn [id] {:id id :verdict :not-proven :detail "no such law in the plan of the machine"})
+        verdicts (juxt :ok? :verdict :results)]
+    (testing "a misspelt law, on a machine that passes"
+      (is (= [false :not-proven [(unknown :todo/typo)]] (verdicts (asked passed :todo/typo)))))
+    (testing "a step law, which is a law of the domain that TLC does not get"
+      (is (= :relation (get-in artifact [:laws step :kind])))
+      (is (= [false :not-proven [(unknown step)]] (verdicts (asked passed step)))))
+    (testing "beside laws that TLC did check"
+      (is (= [true :holds [{:id bounded :verdict :holds} {:id settled :verdict :holds}]]
+             (verdicts (asked passed bounded settled))))
+      (is (= [false :not-proven [{:id bounded :verdict :holds} (unknown :todo/typo)]]
+             (verdicts (asked passed bounded :todo/typo)))))
+    (testing "on a run that refutes something, the law is not one TLC did not reach"
+      (is (= [(unknown :todo/typo)] (:results (asked {:status :fail} :todo/typo)))))))
 
 (deftest a-whole-artifact-request-answers-what-the-proving-path-answers
   (let [run "filter"

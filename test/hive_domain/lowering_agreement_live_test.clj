@@ -92,6 +92,37 @@
                            (gen/sample (gen/closed-bool 2) 80 100)))]
       (is (= #{true false} values)))))
 
+(def ^:private quotients
+  "Every quotient of a dividend in -9..9 by a divisor in -4..4 but zero, as
+   literals and as state reads."
+  (vec (for [a (range -9 10) b (range -4 5) :when (not (zero? b))
+             [left right] [[a b] [[:get [:var :state] :x] [:get [:var :state] :y]]]]
+         {:expr [:= [:quot left right] (quot a b)] :state {:x a :y b} :input {}})))
+
+(deftest ^:integration tlc-agrees-on-quot-at-every-sign
+  (testing "the evaluator truncates toward zero, as `quot` does"
+    (is (every? (fn [{:keys [expr state]}] (true? (expr/evaluate expr {:state state})))
+                quotients)))
+  (with-tla
+    (is (= 304 (count quotients)))
+    (is (= [] (tla-disagreements quotients)))
+    (testing "a quotient inside either operand of another"
+      (is (= [] (tla-disagreements
+                 (closed (for [a [-17 -5 0 5 17] b [-3 2] c [-2 3]
+                               e [[:quot [:quot a b] c] [:quot a [:quot [:* b 5] c]]]]
+                           [:= e (expr/evaluate e {})]))))))))
+
+(deftest ^:integration tlc-gives-no-value-where-quot-has-none
+  (with-tla
+    (let [least [:- -2147483647 1]
+          values (tools/tlc-values
+                  {0 (tla/expression [:quot 7 0] {})
+                   1 (tla/expression [:quot -7 0] {})
+                   2 (tla/expression [:quot least -1] {})})]
+      (is (thrown? ArithmeticException (expr/evaluate [:quot -7 0] {})))
+      (is (= 2147483648 (expr/evaluate [:quot least -1] {})) "past the integers of TLC")
+      (is (every? :rejected (vals values)) (pr-str values)))))
+
 ;; ---------------------------------------------------------------------------
 ;; The kernel
 

@@ -13,7 +13,8 @@
             [hive-domain.evidence :as evidence]
             [hive-domain.examples.refine :as rf]
             [hive-domain.refine.lower :as lower]
-            [hive-domain.kernel-skip :as kernel])
+            [hive-domain.kernel-skip :as kernel]
+            [hive-domain.lower.ansatz :as ansatz])
   (:import [java.io StringWriter]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -67,6 +68,36 @@
 
 ;; ---------------------------------------------------------------- bundles
 
+(def countdown
+  "A loop from a to 0 whose conditions the kernel can state: no product of two
+   variables, as `division` has."
+  {:pre [:>= (v :a) 0] :post [:= (v :r) 0] :frame #{:r} :result (v :r)
+   :stmt [:seq [:assign {:r (v :a)}] [:>= (v :r) 0]
+          [:loop {:guard [:> (v :r) 0] :inv [:>= (v :r) 0] :variant (v :r)
+                  :body [:assign {:r [:- (v :r) 1]}]}]]})
+
+(defn- integers
+  "The typing that gives every variable of `triple` and of the contracts of
+   `opts` any integer."
+  [triple {:keys [contracts]}]
+  (into {} (comp (remove rf/reserved?) (map (fn [x] [x :int])))
+        (into (rf/variables triple)
+              (mapcat (fn [op] (let [{:keys [params frame effect]} (get contracts op)]
+                                 (concat params frame (keys effect)))))
+              (rf/called-ops triple))))
+
+(defn- stating
+  "Condition id -> a certificate that states what the condition of `triple`
+   lowers to. The kernel is not asked."
+  [domain-spec triple opts]
+  (into {} (keep (fn [[id obligation]]
+                   (when (= :ready-to-lower (:status obligation))
+                     [id (select-keys (ansatz/lower obligation) [:theorem :params :prop])])))
+        (rf/all-obligations (merge {:types (:types (domain/normalize domain-spec))
+                                    :vars (integers triple opts)}
+                                   (select-keys opts [:contracts :rules]))
+                            triple)))
+
 (defn- bundle-for
   "An evidence bundle over `domain-spec` whose entries carry `statuses`
    (condition id -> status), each backed by the data the status needs. A
@@ -80,8 +111,11 @@
          artifact {:domain (domain/normalize domain-spec) :laws laws :machines {}}
          tests (into {} (keep (fn [[id s]] (when (= :tested s) [id {:seeds [0] :trials 64}])))
                      statuses)
-         certificates (into {} (map (fn [id] [id {:theorem :t :prop :p}]))
-                            (filter #(= :proven (get statuses %)) certified))]
+         certificates (into {} (map (fn [[id statement]]
+                                      [id (assoc statement :status :proven :law-id id
+                                                 :artifact "fixture")]))
+                            (select-keys (stating domain-spec triple opts)
+                                         (filter #(= :proven (get statuses %)) certified)))]
      (assoc (evidence/bundle artifact {:module "refine-lower" :tests tests})
             :certificates certificates))))
 
@@ -106,13 +140,16 @@
 ;; --------------------------------------------------------------- compiling
 
 (defn- compile!
-  "Expand and evaluate `defrefined` in this namespace. Returns `{:name v}` on
-   success, or the ex-data of the refusal."
+  "Expand and evaluate `defrefined` in this namespace, over the integers when
+   `options` has a bundle and no `:vars`. Returns `{:name v}` on success, or the
+   ex-data of the refusal."
   ([sym triple] (compile! sym triple {}))
   ([sym triple options]
    (try
      (binding [*ns* (the-ns test-ns) *err* (StringWriter.)]
-       (eval (list 'hive-domain.refine.lower/defrefined sym triple options)))
+       (eval (list 'hive-domain.refine.lower/defrefined sym triple
+                   (cond->> options
+                     (:bundle options) (merge {:vars (integers triple options)})))))
      {:name (ns-resolve test-ns sym)}
      (catch clojure.lang.Compiler$CompilerException e (ex-data (.getCause e)))
      (catch clojure.lang.ExceptionInfo e (ex-data e))
@@ -160,8 +197,8 @@
         text (pr-str form)
         heads (into #{} (keep #(when (seq? %) (first %))) (tree-seq coll? seq form))]
     (testing "assign becomes assoc, seq a nested let, loop recur: as forms, not text"
-      (is (every? heads ['assoc 'let 'loop 'recur 'if]) (pr-str heads))
-      (is (not-any? heads ['cond]) "the tree has no case, so the body has no cond")
+      (is (every? heads [`assoc `let `loop 'recur 'if]) (pr-str heads))
+      (is (not-any? heads [`cond]) "the tree has no case, so the body has no cond")
       (is (not (str/includes? text ":else"))))
     (testing "the tree's reads survive into the body"
       (is (every? #(str/includes? text (str %)) [:a :b :q :r])))
@@ -740,30 +777,39 @@
                                      :require-stamp :proven}))))))
 
 (deftest a-proven-claim-without-a-certificate-is-not-proven
-  (let [t (division :q)
+  (let [t countdown
         statuses (stamping t :proven)
-        bundle (claimed (bundle-for spec t statuses #{}) :proven)]
+        bundle (claimed (bundle-for spec t statuses #{}) :proven)
+        all (into #{} (map :id (rf/side-conditions t)))
+        full (claimed (bundle-for spec t statuses all) :proven)]
     (is (some #(= :refine/s.3.bound (peek (:path %))) (evidence/audit bundle))
         "the bundle claims proven and its own data says otherwise")
     (is (= :refine-lower/stamps-stale
            (refused 'claim t {:domain spec :values values :bundle bundle
-                             :require-stamp :proven})
-           )
+                              :require-stamp :proven}))
         "the claim is not backed, so the bundle is stale")
     (testing "with a certificate for every condition it is trusted"
-      (let [all (into #{} (map :id (rf/side-conditions t)))]
-        (let [full (claimed (bundle-for spec t statuses all) :proven)]
-          (if (lower/rules-artifact-present?)
-            (is (nil? (refused 'claim-ok t {:domain spec :values values :bundle full
-                                            :require-stamp :proven
-                                            :rules-proof {:rule-table-hash (lower/rule-table-hash)
-                                                          :certificate lower/rules-certificate}}))
-                "no refusal when every obligation is backed by a certificate, and the rules are proven")
-            (kernel/skip! "a :proven tree over proven rules was not lowered"))
-          (is (= :refine-lower/rules-unproven
-                 (refused 'claim-rules t {:domain spec :values values :bundle full
-                                          :require-stamp :proven}))
-              "certified obligations over evidence-only rules are not :proven"))))))
+      (if (lower/rules-artifact-present?)
+        (is (nil? (refused 'claim-ok t {:domain spec :values values :bundle full
+                                        :require-stamp :proven
+                                        :rules-proof {:rule-table-hash (lower/rule-table-hash)
+                                                      :certificate lower/rules-certificate}}))
+            "no refusal when every obligation is backed by a certificate, and the rules are proven")
+        (kernel/skip! "a :proven tree over proven rules was not lowered"))
+      (is (= :refine-lower/rules-unproven
+             (refused 'claim-rules t {:domain spec :values values :bundle full
+                                      :require-stamp :proven}))
+          "certified obligations over evidence-only rules are not :proven"))
+    (testing "a certificate for a condition the kernel cannot state proves nothing"
+      (let [t (division :q)
+            ids (map :id (rf/side-conditions t))
+            invented (claimed (assoc (bundle-for spec t (stamping t :proven) #{}) :certificates
+                                     (merge (zipmap ids (repeat {:theorem 't :params [] :prop true}))
+                                            (stating spec t {})))
+                              :proven)]
+        (is (= [:refine-lower/stamps-stale :no-theorem]
+               ((juxt :reason :problem)
+                (compile! 'claim-invented t {:domain spec :bundle invented}))))))))
 
 (deftest a-bundle-on-another-spec-hash-is-stale
   (let [t (division :q)
@@ -858,7 +904,8 @@
 (deftest the-refusal-reasons-are-a-closed-set
   (is (= #{:hole :invalid-name :refused-condition :refuted :stamps-stale
            :obligation-below-stamp :loop-body-seq :nested-loop :effect-outside-frame
-           :unknown-implementation :domain-inadequate :rules-unproven}
+           :unknown-implementation :domain-inadequate :rules-unproven
+           :namespaced-argument :read-before-write :vars-required :vars-refused}
          lower/refusal-reasons)))
 
 (def outside-frame-opts
@@ -1007,15 +1054,16 @@
 
 (defn- proven-bundle
   "A bundle where every obligation of `triple` is proven with a certificate."
-  [triple]
-  (claimed (bundle-for spec triple (stamping triple :proven)
-                       (into #{} (map :id (rf/side-conditions triple))))
-           :proven))
+  ([triple] (proven-bundle triple {}))
+  ([triple opts]
+   (claimed (bundle-for spec triple (stamping triple :proven opts)
+                        (into #{} (map :id (rf/side-conditions triple opts))) opts)
+            :proven)))
 
 (declare real-rules-proof)
 
 (deftest a-proven-tree-needs-proven-rules
-  (let [t (division :q)
+  (let [t countdown
         options {:domain spec :values values :bundle (proven-bundle t) :require-stamp :proven}]
     (let [{:keys [reason rule-table-hash] :as outcome} (compile! 'proven-on-evidence t options)]
       (is (= :refine-lower/rules-unproven reason) (pr-str outcome))
@@ -1034,6 +1082,7 @@
     (testing "a custom rule set is never covered by the proof"
       (is (= :refine-lower/rules-unproven
              (refused 'custom-rules t (assoc options :rules rf/rules
+                                             :bundle (proven-bundle t {:rules rf/rules})
                                              :rules-proof (real-rules-proof))))))))
 
 (defn- real-rules-proof
@@ -1064,7 +1113,7 @@
     :certificate (update lower/rules-certificate :certificate/theorems pop)}})
 
 (deftest only-the-hive-ansatz-certificate-of-these-rules-is-a-proof
-  (let [t (division :q)
+  (let [t countdown
         options {:domain spec :values values :bundle (proven-bundle t) :require-stamp :proven}]
     (doseq [[label proof] foreign-certificates]
       (testing label

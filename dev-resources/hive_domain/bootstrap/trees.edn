@@ -33,9 +33,8 @@
    :result [:var :currency]
    :stmt [:case
           [[:not [:var :present?]] [:assign {:currency :missing}]]
-          [[:and [:var :present?] [:not [:var :schema-valid?]]]
-           [:assign {:currency :stale}]]
-          [[:and [:var :present?] [:var :schema-valid?] [:not [:var :hash-matches?]]]
+          [[:and [:var :present?]
+            [:or [:not [:var :schema-valid?]] [:not [:var :hash-matches?]]]]
            [:assign {:currency :stale}]]
           [[:and [:var :present?] [:var :schema-valid?] [:var :hash-matches?]]
            [:assign {:currency :current}]]]}}}

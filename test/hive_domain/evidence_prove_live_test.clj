@@ -79,7 +79,7 @@
             (is (= [] (:unjustified report)))
             (is (= 4 (count (:equivalent report))))
             (is (not-any? #{:mutant-survived} (map :reason (:failures bundle []))))
-            (is (= :verified (evidence/run-verdict bundle)))
+            (is (= :replay-required (evidence/run-verdict bundle)))
             (is (re-find #"OK 1 module\(s\) verified" output) output)))
         (testing "versions are recorded, or the gap says why"
           (is (string? (get-in bundle [:versions :ansatz])))
@@ -88,11 +88,15 @@
           (is (re-find #"caixa\.evidence\.edn" output)))))))
 
 (deftest ^:kernel prove-exits-nonzero-on-a-machine-tlc-refutes
-  ;; Review finding (pf4-int-review A): with :terminal removed, TLC finds a
-  ;; deadlock and the bundle holds a :tlc-violation, yet prove exited 0.
+  ;; A closed register stays closed, so the law that it opens again is false.
+  ;; Only TLC judges a liveness law: `check` accepts the machine.
   (let [root (temp-dir)
         run (str "caixa" (System/nanoTime))
-        machine (keyword run "machine")]
+        machine (keyword run "machine")
+        law (keyword run "eventually-closed")
+        status [:get [:var :state] :status]
+        reopens #(update-in % [:laws law] assoc
+                            :when [:= status :closed] :assert [:= status :open])]
     (cond
       (nil? (workspace/ansatz-ports (temp-dir)))
       (kernel/skip! "the live prove run was not measured")
@@ -102,7 +106,7 @@
                "the live prove run was not measured")
 
       :else
-      (let [name (caixa-module! root run #(update-in % [:machines machine] dissoc :terminal))
+      (let [name (caixa-module! root run reopens)
             output (with-out-str
                      (let [{:keys [exit results]} (workspace/run root ["prove" name])]
                        (is (= 1 exit))
@@ -110,6 +114,8 @@
             [module] (module/discover root)
             bundle (evidence/read (evidence/bundle-file (module/output-dir module) name))]
         (is (= :violated (get-in bundle [:model-checks machine :verdict])))
+        (is (= [law] (get-in bundle [:model-checks machine :violated])))
+        (is (= :liveness (get-in bundle [:model-checks machine :counterexample :violation-type])))
         (is (some #{:tlc-violation} (map :reason (:failures bundle))))
         (testing "the last line names the module and the reason"
           (is (re-find #"FAILED caixa: failures .*:tlc-violation"

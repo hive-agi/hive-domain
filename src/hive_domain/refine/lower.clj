@@ -24,8 +24,17 @@
                               stamp the tree requires (`:require-stamp`,
                               default `:tested`), or the bundle is missing, or
                               it claims a status its data lacks
-     :stamps-stale            the bundle was written for another spec hash, so
-                              every stamp of it is `:stale`
+     :stamps-stale            the bundle was written for another spec hash, or
+                              a certificate of it does not state what the tree,
+                              its contracts and `:vars` give
+                              (`hive-domain.refine.certified`): the `:problem`
+                              and the `:obligation` are named, and every stamp
+                              is `:stale`
+     :vars-required           a bundle without `:vars`, the types it is checked
+                              against
+     :vars-refused            `:vars` cannot be the typing of the tree
+                              (`hive-domain.refine.vars`), or `:values` has a
+                              value outside it
      :loop-body-seq           limit: a loop body that is a `:seq` cannot pass
                               its `:dec` premise (rule 9 of the loop
                               contract)
@@ -37,7 +46,8 @@
                               are named
      :unknown-implementation  a call with `:into` whose operation has no
                               function: neither the contract's `:impl` nor the
-                              op's simple name resolves to a var
+                              op's simple name resolves to a var; or two ops
+                              that differ only in the namespace resolve to one
      :domain-inadequate       the bounded `:values` domain cannot carry the
                               check: a variable of a side condition has no
                               values or fewer than `:min-values` (default 2),
@@ -53,6 +63,12 @@
                               certificate is `rules-certificate` (hive-ansatz
                               0.1.6) with its file on the classpath, or a
                               custom `:rules`
+     :namespaced-argument     a variable the function would take as an argument
+                              has a namespace, which a Clojure parameter
+                              cannot have; the variables are named
+     :read-before-write       a variable the tree writes can be read before it
+                              is written (`hive-domain.refine.assigned`); the
+                              variables and the paths of the reads are named
 
    A call lowers to the contract it was checked against: every write of the
    contract's `:effect` is applied, read in the state before the call, and
@@ -87,7 +103,14 @@
             [hive-domain.expr :as expr]
             [malli.core :as m]
             [hive-domain.expr.collection :as collection]
-            [hive-domain.lower.version :as version])
+            [hive-domain.lower.version :as version]
+            [hive-domain.refine.assigned :as assigned]
+            [hive-domain.expr.clojure :as clojure-form]
+            [hive-domain.check-machine :as check-machine]
+            [hive-domain.refine.certified :as certified]
+            [hive-domain.refine.vars :as typing]
+            [hive-domain.refine.theorem-names :as theorem-names]
+            [hive-domain.refine.inside :as inside])
   (:import (java.security MessageDigest)))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -99,7 +122,8 @@
   "Every reason an expansion may refuse with."
   #{:hole :invalid-name :refused-condition :refuted :stamps-stale
     :obligation-below-stamp :loop-body-seq :nested-loop :effect-outside-frame
-    :unknown-implementation :domain-inadequate :rules-unproven})
+    :unknown-implementation :domain-inadequate :rules-unproven
+    :namespaced-argument :read-before-write :vars-required :vars-refused})
 
 (def ret-var
   "The reserved result variable the generated function returns."
@@ -129,6 +153,7 @@
    [:spec-hash [:re #"sha256:[0-9a-f]{64}"]]
    [:tree-hash [:re #"sha256:[0-9a-f]{64}"]]
    [:rules [:enum :evidence :claimed :proof]]
+   [:vars {:optional true} [:map-of :keyword :any]]
    [:evidence {:optional true} :string]
    [:trusted-impls {:optional true} [:vector :qualified-symbol]]
    [:certificate {:optional true} :map]])
@@ -161,59 +186,63 @@
 (declare walk-expr* walk-expr)
 
 (def ^:private emit-symbols
-  "The plain Clojure operators of the defrefined fragment."
-  {:+ '+ :- '- :* '* :min 'min :max 'max
-   := '= :not= 'not= :< '< :<= '<= :> '> :>= '>=
-   :not 'not :if 'if :get 'get})
+  "What the defrefined fragment calls for an operator it applies directly."
+  (dissoc clojure-form/operators :quot :mod))
 
 (defn- operator-form
   "An application of a plain Clojure operator, or a named refusal."
-  [state binders [op & args]]
+  [emit [op & args]]
   (if-let [f (get emit-symbols op)]
-    (cons f (map #(walk-expr* state binders %) args))
+    (cons f (mapv emit (range) args))
     (refuse! :refused-condition
              (str "Operator " op " is outside the defrefined fragment")
              {:operator op})))
 
 (declare walk-expr*)
 
-(defn- quantifier-form [state binders expression]
+(defn- quantifier-form [scope binders path expression]
   (when (collection/binder-refusal (second expression) expr/operators)
     (refuse! :refused-condition "Malformed binder" {:binder (second expression)}))
-  (collection/quantifier-form expression binders (partial walk-expr* state)))
+  (collection/quantifier-form expression binders path (partial walk-expr* scope)))
 
 (defn- walk-expr*
-  "Emit `expression` over `state`; read a quantifier local before state."
-  [state binders expression]
+  "Emit `expression` in `scope`: `:state`, the symbol of the state map, and
+   `:booleans`, the variables of it that hold true or false. A quantifier
+   local is read before the state."
+  [{:keys [state booleans] :as scope} binders path expression]
   (if-not (vector? expression)
     (collection/literal-form expression)
-    (let [[op value] expression]
+    (let [[op value] expression
+          sub #(walk-expr* scope binders (conj path %1) %2)]
       (case op
         :literal (collection/literal-form value)
         :var (or (get binders value) (list (keyword value) state))
-        (:every :some) (quantifier-form state binders expression)
-        (:count :nth :in :and :or :implies)
-        (collection/operator-form expression (partial walk-expr* state binders))
-        (operator-form state binders expression)))))
+        (:every :some) (quantifier-form scope binders path expression)
+        (:and :or) (clojure-form/fold-form expression (reduce disj booleans (keys binders)) sub)
+        (:count :nth :in :implies) (collection/operator-form expression sub)
+        (operator-form sub expression)))))
 
 (defn- walk-expr
-  "`expression` as a plain Clojure form, reading variables out of `state`."
-  [state expression]
-  (walk-expr* state {} expression))
+  "`expression` as a Clojure form, reading variables out of `state`.
+   `booleans` names those that hold true or false and never nil."
+  ([state expression] (walk-expr state #{} expression))
+  ([state booleans expression]
+   (walk-expr* {:state state :booleans booleans} {} [] expression)))
 
 (defn- read-form
-  "`expression` as a Clojure form over the state map."
-  [state expression]
-  (walk-expr state expression))
+  "`expression` as a Clojure form over the state map, under the `:booleans` of
+   `env`."
+  [{:keys [booleans]} state expression]
+  (walk-expr state booleans expression))
 
 (declare stmt-form)
 
 (defn- assign-form
   "An assignment to a new state map, every right side read from the map BEFORE
    the assignment, because the bindings are simultaneous."
-  [state [_ bindings]]
-  (list* (symbol "assoc") state
-         (mapcat (fn [x] [x (read-form state (get bindings x))]) (sort (keys bindings)))))
+  [env state [_ bindings]]
+  (list* `assoc state
+         (mapcat (fn [x] [x (read-form env state (get bindings x))]) (sort (keys bindings)))))
 
 (defn- seq-form
   "Two statements in order; the midpoint is proof data, not code. The first
@@ -221,23 +250,23 @@
    second consumes."
   [env state [_ s1 _ s2]]
   (let [mid (gensym "mid")]
-    (list (symbol "let") [mid (stmt-form env state s1)] (stmt-form env mid s2))))
+    (list `let [mid (stmt-form env state s1)] (stmt-form env mid s2))))
 
 (defn- case-form
   "A `cond` with NO `:else`: a state in which no guard holds is a fault of the
    triple, not a silent nil."
   [env state [_ & branches]]
-  (list* (symbol "cond")
-         (mapcat (fn [[guard stmt]] [(read-form state guard) (stmt-form env state stmt)])
+  (list* `cond
+         (mapcat (fn [[guard stmt]] [(read-form env state guard) (stmt-form env state stmt)])
                  branches)))
 
 (defn- loop-form
   "A `loop` over the state map: run the body while the guard holds, yield the
    final state. The invariant and variant are proof data, not code."
   [env state [_ {:keys [guard body]}]]
-  (list (symbol "loop") [state state]
-        (list (symbol "if") (read-form state guard)
-              (list (symbol "recur") (stmt-form env state body)) state)))
+  (list `loop [state state]
+        (list 'if (read-form env state guard)
+              (list 'recur (stmt-form env state body)) state)))
 
 (defn- effect-bindings
   "The `:effect` of `contract` for a call with actual arguments `args`, as a
@@ -257,29 +286,30 @@
    (`impls`, a qualified symbol) is applied to the arguments in the
    contract's `:params` order, read in that same state, and its result is
    assoc'd to x."
-  [{:keys [contracts impls]} state [_ op args _ target]]
+  [{:keys [contracts impls] :as env} state [_ op args _ target]]
   (let [contract (get contracts op)
         writes (effect-bindings contract args)
         after (if (seq writes)
-                (list* (symbol "assoc") state
-                       (mapcat (fn [[x e]] [x (read-form state e)]) writes))
+                (list* `assoc state
+                       (mapcat (fn [[x e]] [x (read-form env state e)]) writes))
                 state)]
     (if target
       (let [result (gensym "result")]
-        (list (symbol "let")
+        (list `let
               [result (list* (get impls op)
-                             (map (fn [p] (read-form state (get args p)))
+                             (map (fn [p] (read-form env state (get args p)))
                                   (:params contract)))]
-              (list (symbol "assoc") after target result)))
+              (list `assoc after target result)))
       after)))
 
 (defn- stmt-form
   "The Clojure form of `stmt` over `state`; `env` carries the `:contracts`
-   and the `:impls` (op -> qualified symbol) a call lowers through."
+   and the `:impls` (op -> qualified symbol) a call lowers through, and the
+   `:booleans`, the variables that hold true or false throughout."
   [env state stmt]
   (case (first stmt)
     :skip state
-    :assign (assign-form state stmt)
+    :assign (assign-form env state stmt)
     :seq (seq-form env state stmt)
     :case (case-form env state stmt)
     :loop (loop-form env state stmt)
@@ -377,17 +407,29 @@
 (defn- stamps-for
   "Obligation id -> stamp, sorted, each bound to `triple`'s own tree hash and
    stated under the expansion's `opts`, so a call tree is stamped by the
-   conditions the checking states. The effect stamp of an op whose function
-   `impls` names (op -> qualified symbol) names that function as trusted."
-  [triple opts bundle hash current? rules impls]
-  (let [th (tree-hash triple (:contracts opts))]
+   conditions the checking states. A stamp names the `:vars` it was made under.
+   The effect stamp of an op whose function `impls` names (op -> qualified
+   symbol) names that function as trusted."
+  [triple {:keys [contracts vars] :as opts} bundle hash current? rules impls]
+  (let [th (tree-hash triple contracts)]
     (into (sorted-map)
           (map (fn [c]
                  [(:id c) (cond-> (assoc (stamp-of bundle c hash current? rules) :tree-hash th)
+                            vars (assoc :vars vars)
                             (= :contract (:rule c))
                             (merge (contract-evidence (get impls (second (:path c))))))]))
           (all-conditions triple opts))))
 ;; ------------------------------------------------------------ the checking
+
+(defn- stated!
+  "`stated`, or a refusal naming the first of them that cannot be stated."
+  [stated]
+  (when-let [{:keys [path refusal]} (first (filter :refusal stated))]
+    (refuse! :refused-condition
+             (str "Side condition at " (pr-str path) " cannot be stated: "
+                  (:reason refusal))
+             {:path path :refusal refusal}))
+  stated)
 
 (defn- conditions
   "The stated side conditions of `triple`, or a refusal: a hole and a refused
@@ -397,14 +439,7 @@
     (let [{:keys [hole path]} (first holes)]
       (refuse! :hole (str "Refinement tree has a hole: " hole " at " (pr-str path))
                {:hole hole :path path})))
-  (let [stated (refine/side-conditions triple opts)
-        refusals (filter :refusal stated)]
-    (when-let [{:keys [path refusal]} (first refusals)]
-      (refuse! :refused-condition
-               (str "Side condition at " (pr-str path) " cannot be stated: "
-                    (:reason refusal))
-               {:path path :refusal refusal}))
-    stated))
+  (stated! (refine/side-conditions triple opts)))
 
 (defn- unwrapped
   "`stmt` with every `:weaken` and `:strengthen` wrapper removed. The wrapper's
@@ -558,14 +593,17 @@
    bundle at all every stamp is `:unproven`, so a requirement the stamps cannot
    meet still refuses instead of compiling with stamps below it."
   [triple bundle level opts]
-  (when-let [{:keys [id]} (first (filter (fn [c]
-                                           (decisions/stamp-below? (get rank (status-of bundle c) -1)
-                                                                  (get rank level -1)))
-                                         (all-conditions triple opts)))]
-    (refuse! :obligation-below-stamp
-             (str "Obligation " id " is " (name (status-of bundle {:id id}))
-                  ", below the required " (name level))
-             {:obligation id :stamp (status-of bundle {:id id}) :required level})))
+  (when (or bundle (decisions/stamp-below? (get rank :unproven) (get rank level)))
+    (when-let [{:keys [id rule]} (first (filter (fn [c]
+                                                  (decisions/stamp-below? (get rank (status-of bundle c) -1)
+                                                                          (get rank level -1)))
+                                                (all-conditions triple opts)))]
+      (refuse! :obligation-below-stamp
+               (str "Obligation " id " is " (name (status-of bundle {:id id}))
+                    ", below the required " (name level)
+                    (when (= :inside rule)
+                      "; hive-domain.examples.refine/all-obligations states it, obligations does not"))
+               {:obligation id :stamp (status-of bundle {:id id}) :required level}))))
 
 ;; ------------------------------------------------------------- the rules
 
@@ -727,33 +765,46 @@
 (defn- implementations
   "Op -> the qualified symbol of its function, for every op `triple` calls
    with `:into`. Refuses `:unknown-implementation` for an op that has none,
-   naming the op and the call's path. A call without `:into` runs no function:
-   its contract's `:effect` is all it does."
+   naming the op and the call's path, and for two ops without an `:impl` that
+   have one simple name (`:a/f` and `:b/f`): it cannot say which of them the
+   function is. A call without `:into` runs no function: its contract's
+   `:effect` is all it does."
   [triple contracts ns]
-  (reduce (fn [acc {:keys [stmt path]}]
-            (let [op (second stmt)]
-              (if (or (nil? (into-target stmt)) (contains? acc op))
-                acc
-                (if-let [impl (implementation ns op (get contracts op))]
-                  (assoc acc op impl)
-                  (refuse! :unknown-implementation
-                           (str "No function for " op " at " (pr-str path)
-                                ": give its contract an :impl")
-                           {:op op :path path :impl (:impl (get contracts op))})))))
-          {} (calls triple)))
+  (let [bound (filter (comp into-target :stmt) (calls triple))
+        by-name (group-by name (remove #(:impl (get contracts %))
+                                       (distinct (map (comp second :stmt) bound))))]
+    (reduce (fn [acc {[_ op] :stmt path :path}]
+              (if-let [impl (when-not (next (get by-name (name op)))
+                              (implementation ns op (get contracts op)))]
+                (assoc acc op impl)
+                (refuse! :unknown-implementation
+                         (str "No function for " op " at " (pr-str path)
+                              ": give its contract an :impl")
+                         {:op op :path path :impl (:impl (get contracts op))})))
+            {} bound)))
 
 ;; ----------------------------------------------------------- the arguments
 
 (defn- written
-  "The variables the tree writes: assignment targets and `:into` targets. A
-   written variable is not an input of the program, so it is not an argument."
-  [triple]
-  (into #{} (mapcat (fn [{:keys [stmt]}]
-                      (case (first stmt)
-                        :assign (keys (second stmt))
-                        :call (some-> (into-target stmt) vector)
-                        nil)))
-        (refine/statements-with-paths triple)))
+  "The variables that are no input of the program: what a statement of the tree
+   writes, and a namespaced variable an effect writes before any read of it. A
+   plain variable only an effect writes stays an argument.
+
+   The function has no value for a variable a statement writes until it is
+   written, so a read that can come first refuses with `:read-before-write`."
+  [triple contracts]
+  (let [writes (assigned/writes triple)]
+    (when-let [reads (not-empty (assigned/early-reads triple contracts writes))]
+      (let [vars (into (sorted-set) (mapcat :vars) reads)]
+        (refuse! :read-before-write
+                 (str (pr-str vars) " can be read before the tree writes it, first at "
+                      (pr-str (:path (first reads)))
+                      ": write it on every way to the read, or take the input"
+                      " under another name")
+                 {:vars vars :reads reads})))
+    (let [by-effect (filter namespace (assigned/effect-writes triple contracts))
+          early (into #{} (mapcat :vars) (assigned/early-reads triple contracts by-effect))]
+      (into writes (remove early) by-effect))))
 
 (defn- effect-reads
   "The state variables the effects of `triple`'s calls read: each effect's
@@ -766,18 +817,40 @@
 
 (defn- arguments
   "The function's argument vector, as symbols, sorted: the variables the tree
-   READS and does not write, including the state an effect of a called
-   contract reads. A pure op's parameter is an argument here even when it is
-   not in the frame, because the tree reads it.
+   READS and does not write (`written`), including the state an effect of a
+   called contract reads. A pure op's parameter is an argument here even when it
+   is not in the frame, because the tree reads it.
 
    The reserved result variable is not an argument even when Q names it: Q is
    proof data, read in the final state through the triple's `:result`, and
-   nothing supplies `ret` to the function."
+   nothing supplies `ret` to the function.
+
+   A Clojure parameter has no namespace, so a variable that has one refuses
+   with `:namespaced-argument`: `:m/a` and `:a` would be one parameter."
   [triple contracts]
-  (let [writes (conj (written triple) ret-var)]
-    (mapv (fn [x] (symbol (name x)))
-          (sort (remove writes (into (refine/variables triple)
-                                     (effect-reads triple contracts)))))))
+  (let [writes (conj (written triple contracts) ret-var)
+        given (sort (remove writes (into (refine/variables triple)
+                                         (effect-reads triple contracts))))]
+    (when-let [vars (not-empty (into (sorted-set) (filter namespace) given))]
+      (refuse! :namespaced-argument
+               (str "No argument can be named after " (pr-str vars)
+                    ": rename each to a variable without a namespace")
+               {:vars vars}))
+    (mapv (comp symbol name) given)))
+
+(defn- boolean-arguments
+  "The variables that hold true or false wherever the code reads them: the
+   arguments `args` (symbols) that `vars` gives a type of `domain` that is a
+   Boolean without nil, and that no effect of a called contract writes."
+  [triple args {:keys [domain vars contracts]}]
+  (let [changed (into #{} (mapcat #(keys (:effect (get contracts (second (:stmt %))))))
+                      (calls triple))
+        fixed (remove changed (map keyword args))]
+    (if (and domain (seq vars))
+      (->> (check-machine/environment (:types (domain/normalize domain)) (select-keys vars fixed))
+           :env
+           (into #{} (keep (fn [[x type]] (when (= :boolean (:kind type)) x)))))
+      #{})))
 
 
 ;; ------------------------------------------------------------- the macro
@@ -787,12 +860,60 @@
     (refuse! :invalid-name (str "Invalid function name: " sym) {:name sym}))
   (with-meta sym nil))
 
-(defn- stale-because
-  "Why `bundle` is not current evidence for the domain hash `hash`, or nil."
-  [bundle hash]
-  (cond (not= hash (:spec-hash bundle)) "spec hash differs"
-        (not (version/current? bundle)) "made under another lowering version"
-        (seq (evidence/audit bundle)) "a status its data does not support"))
+(defn- types-of [domain] (:types (domain/normalize (or domain {}))))
+
+(defn- typed!
+  "`opts` with the `:vars` and the `:types` of the options, when there are
+   `:vars`. Refuses `:vars` that cannot be the typing of `triple`
+   (`hive-domain.refine.vars`), a write that cannot be compared with the type of
+   its variable and, with a `:bundle`, a result that can be nil."
+  [triple opts {:keys [domain vars values bundle]}]
+  (if (nil? vars)
+    opts
+    (let [types (types-of domain)
+          typed (assoc opts :vars vars :types types)]
+      (when-let [found (typing/problem {:triple triple :conditions (all-conditions triple opts)
+                                        :contracts (:contracts opts) :types types
+                                        :values values}
+                                       vars)]
+        (refuse! :vars-refused (str ":vars is no typing of the tree: " (pr-str found)) found))
+      (stated! (cond-> (all-conditions triple typed)
+                 bundle (into (inside/result-refusal typed (:result triple)))))
+      typed)))
+
+(defn- uncertified
+  "What `hive-domain.refine.certified` finds wrong with the certificates of
+   `bundle` for `triple`, under both names a theorem of 0.5.3 can have."
+  [bundle triple opts]
+  (let [check #(certified/problem (refine/all-obligations opts triple) (:certificates bundle))]
+    (when-let [found (check)]
+      (when (binding [theorem-names/*namespace-maps* false] (check))
+        found))))
+
+(defn- unusable
+  "Why the `:bundle` of a prepared expansion is no evidence for its tree over
+   `domain`, as `{:reason kind :says text}` and what else names it, or nil."
+  [{:keys [bundle triple opts hash]} domain]
+  (let [stale (fn [text] {:reason :stamps-stale :says text})]
+    (cond (nil? domain) (stale "a bundle needs a :domain to be checked against")
+          (not= hash (:spec-hash bundle)) (stale "spec hash differs; prove it again")
+          (not (version/current? bundle)) (stale "made under another lowering version; prove it again")
+          (seq (evidence/audit bundle)) (stale "a status its data does not support")
+          (nil? (:vars opts)) {:reason :vars-required
+                               :says "a bundle needs :vars, variable -> type, to be checked against"}
+          :else (some-> (uncertified bundle triple opts) (assoc :reason :stamps-stale)))))
+
+(defn- usable!
+  "Refuse a `:bundle` that is no evidence for the tree, with the stamps it
+   would have given, all `:stale`."
+  [sym {:keys [bundle triple opts hash rules env] :as prepared} domain]
+  (when-let [{:keys [reason says] :as found} (when bundle (unusable prepared domain))]
+    (refuse! reason
+             (str "The evidence bundle does not count for " sym " (" says ")")
+             (merge (dissoc found :reason :says)
+                    {:spec-hash hash :bundle-hash (:spec-hash bundle)
+                     :unsupported (not-empty (evidence/audit bundle))
+                     :stamps (stamps-for triple opts bundle hash false rules (:impls env))}))))
 
 (defn- prepare
   "Check `triple` against `options` and return what the expansion emits. Every
@@ -800,8 +921,7 @@
   [sym triple options]
   (let [{:keys [domain values bundle evidence-file contracts require-stamp rules
                 rules-proof]} options
-        level (or require-stamp required-stamp)
-        least (get options :min-values min-values)]
+        level (or require-stamp required-stamp)]
     (when-not (contains? rank level)
       (refuse! :obligation-below-stamp (str "Unknown stamp level: " level)
                {:required level}))
@@ -809,49 +929,43 @@
     (let [opts (cond-> {} contracts (assoc :contracts contracts)
                         rules (assoc :rules rules))
           bundle (or bundle (some-> evidence-file evidence/read))
-          stated (conditions triple opts)
-          basis (rules-basis rules-proof rules)]
+          stated (conditions triple opts)]
       (limits! triple)
       (effect-frames! triple contracts)
-      (let [impls (implementations triple contracts *ns*)]
+      (let [impls (implementations triple contracts *ns*)
+            opts (typed! triple opts (assoc options :bundle bundle))
+            prepared {:triple triple :stated stated :opts opts
+                      :rules (rules-basis rules-proof rules)
+                      :env {:contracts contracts :impls impls}
+                      :hash (if domain (spec-hash domain) "sha256:none")
+                      :bundle bundle :current? (some? bundle)}]
         (when values
           (refuted! triple values opts)
-          (adequate! triple values opts least))
-        (let [hash (if domain (spec-hash domain) "sha256:none")
-              stale (when bundle (stale-because bundle hash))
-              current? (and (some? bundle) (some? domain) (nil? stale))]
-          (when (and bundle (nil? domain))
-            (refuse! :stamps-stale "A bundle needs a :domain to be checked against"
-                     {:bundle-hash (:spec-hash bundle)}))
-          (when stale
-            (refuse! :stamps-stale
-                     (str "Evidence bundle is stale for " sym " (" stale ")")
-                     {:spec-hash hash :bundle-hash (:spec-hash bundle)
-                      :unsupported (not-empty (evidence/audit bundle))
-                      :stamps (stamps-for triple opts bundle hash false basis impls)}))
-          ;; A bundle is checked against every obligation; without one there is
-          ;; nothing to check, but a level above `:unproven` still cannot be met
-          ;; by `:unproven` stamps, so it still refuses.
-          (when (or bundle (decisions/stamp-below? (get rank :unproven -1) (get rank level -1)))
-            (below-stamp! triple bundle level opts))
-          (rules-proven! level basis rules-proof rules)
-          {:triple triple :args (arguments triple contracts) :stated stated
-           :opts opts :env {:contracts contracts :impls impls} :rules basis
-           :hash hash :bundle bundle :current? current?})))))
+          (adequate! triple values opts (get options :min-values min-values)))
+        (usable! sym prepared domain)
+        (below-stamp! triple bundle level opts)
+        (rules-proven! level (:rules prepared) rules-proof rules)
+        (let [args (arguments triple contracts)]
+          (-> (assoc prepared :args args)
+              (assoc-in [:env :booleans] (boolean-arguments triple args options))))))))
 
 (defn- body-form
   "The function body: build the state map of the arguments, run the tree over
    it, then return the result expression read in the final state. Every read
    of a variable, an argument of a call included, is a lookup in the state
-   map, and an op is called by its qualified symbol, so no local can shadow
-   it."
+   map, and all that is called is a qualified symbol or a special form, so no
+   argument can shadow it."
   [{:keys [triple args env]}]
   (let [state (gensym "state-arg")]
-    (list (symbol "let")
+    (list `let
           [state (into {} (map (fn [x] [(keyword (name x)) x])) args)]
-          (list (symbol "let")
-                [state (stmt-form env state (:stmt triple))]
-                (read-form state (:result triple))))))
+          (clojure-form/within-budget
+           (:booleans env)
+           (fn [booleans]
+             (let [env (assoc env :booleans booleans)]
+               (list `let
+                     [state (stmt-form env state (:stmt triple))]
+                     (read-form env state (:result triple)))))))))
 
 (defn- stamp-name [sym] (symbol (str sym "__stamps__")))
 
@@ -896,6 +1010,15 @@
 
    Options:
      `:domain`        the DomainSpec; its hash binds every stamp
+     `:vars`          every var of the tree -> its type, an id in `:domain` or
+                      a Malli form; required with a bundle, whose certificates
+                      must state the obligations of the tree under these types
+                      (`hive-domain.examples.refine/all-obligations`). A write
+                      the types do not keep inside the type of its variable
+                      has a condition of its own. An argument declared a
+                      Boolean that cannot be nil is read by plain `and` and
+                      `or`. The function does not check its arguments: the
+                      caller must keep to the types
      `:values`        var -> the values it takes, as a map or a fn of one var;
                       every side condition is checked on the whole product,
                       and the domain must be adequate (see `:min-values`)
@@ -939,20 +1062,20 @@
    With `triple` (and `opts`, the `:contracts` and `:rules` it was expanded
    with), each stamp is checked against it: a stamp keeps its status when
    `triple` still states the obligation with the same `:path` and `:rule`,
-   and is `:stale`, keeping the status as `:was`, when it does not."
+   and is `:stale`, keeping the status as `:was`, when it does not. That a
+   write is inside its type (rule `:inside`) is no condition of the rules: the
+   same tree and contracts state it."
   ([v] (get @recorded (identity-of v) {}))
   ([v triple] (stamps v triple {}))
   ([v triple opts]
    (let [opts (select-keys opts [:contracts :rules])
          th (tree-hash triple (:contracts opts))
-         at (into {} (map (fn [{:keys [id path rule]}] [id {:path path :rule rule}]))
-                  (all-conditions triple opts))]
+         at (into {} (map (juxt :id #(select-keys % [:path :rule]))) (all-conditions triple opts))]
      (into (sorted-map)
            (map (fn [[id stamp]]
-                  (let [now (get at id)
-                        same? (and (= th (:tree-hash stamp)) now
-                                   (= (:path now) (:path stamp))
-                                   (= (:rule now) (:rule stamp)))]
+                  (let [same? (and (= th (:tree-hash stamp))
+                                   (or (= :inside (:rule stamp))
+                                       (= (get at id) (select-keys stamp [:path :rule]))))]
                     [id (if (and same? (not= :stale (:status stamp)))
                          stamp
                          (assoc stamp :status :stale :tree-hash th

@@ -110,9 +110,9 @@ func HorizonSaveRefusal(s HorizonState, in HorizonPass) Refusal {
 	return RefusalNone
 }
 
-// HorizonSaveEnabled reports whether the guard holds.
+// HorizonSaveEnabled reports whether the guard holds. It is false for a value outside its type.
 func HorizonSaveEnabled(s HorizonState, in HorizonPass) bool {
-	return HorizonSaveRefusal(s, in) == RefusalNone
+	return s.Validate() == nil && in.Validate() == nil && HorizonSaveRefusal(s, in) == RefusalNone
 }
 
 // HorizonSaveWatermark is the update of watermark: the value it takes when the step is taken.

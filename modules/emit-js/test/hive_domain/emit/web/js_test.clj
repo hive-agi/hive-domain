@@ -294,6 +294,11 @@
       :js "if (!Object.hasOwn(value_, \"count\"))" "if (false)"
       :js "case \"status\": case \"count\": continue;" "default: continue;"
       :js "extra_.length > 0" "false"
+      ;; a guard asked of a value outside its type
+      :js "return validateState(state_) === null && " "return "
+      :ts "return validateState(state_) === null && " "return "
+      :js "validateBumpInput(input_) === null && closeRefusal" "closeRefusal"
+      :ts "validateBumpInput(input_) === null && closeRefusal" "closeRefusal"
       ;; the dispatch of step
       :js "return close(state_, input_)" "return bump(state_, input_)"
       :js "problem: { problem: \"unknown-transition\" }" "problem: null"

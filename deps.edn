@@ -6,9 +6,11 @@
   com.google.protobuf/protobuf-java-util {:mvn/version "4.37.1"}
   metosin/malli                    {:mvn/version "0.20.4"}
   ;; 1.4.1 shipped JVM classes without .cljc sources; CLJS needs the sources.
-  io.github.hive-agi/hive-spi      {:mvn/version "1.6.2"}
+  io.github.hive-agi/hive-spi      {:mvn/version "1.6.4"}
   ;; 0.5.33+ omitted the portable Result taxonomy required by hive-spi.
-  io.github.hive-agi/hive-dsl      {:mvn/version "0.8.4"}
+  io.github.hive-agi/hive-dsl      {:mvn/version "0.8.6"}
+  ;; JVM only: hive-domain.stage bounds the stages of a prove run with it.
+  io.github.hive-agi/hive-weave    {:mvn/version "0.5.2"}
   ;; JVM only: hive-domain.behaviour.quint reads the Quint tool's JSON with it.
   metosin/jsonista                 {:mvn/version "1.1.1"}}
 
@@ -19,8 +21,8 @@
   :test
   {:extra-paths ["dev" "dev-resources" "examples" "test"]
    :extra-deps
-   {io.github.hive-agi/hive-schemas          {:mvn/version "0.2.6"}
-    io.github.hive-agi/hive-test             {:mvn/version "0.6.3"}
+   {io.github.hive-agi/hive-schemas          {:mvn/version "0.2.8"}
+    io.github.hive-agi/hive-test             {:mvn/version "0.6.4"}
     io.github.cognitect-labs/test-runner     {:git/tag "v0.5.1"
                                                :git/sha "dfb30dd"}
     ;; the complexity ratchet reads src/ with rewrite-clj
@@ -63,7 +65,7 @@
   ;; (hive_ansatz/cbc/rules_soundness.cbor) whose bytes a :rules-proof is
   ;; checked against; without it a rules proof is :claimed, never :proof.
   :test-kernel
-  {:extra-deps {io.github.hive-agi/hive-ansatz {:mvn/version "0.1.7"}
+  {:extra-deps {io.github.hive-agi/hive-ansatz {:mvn/version "0.1.9"}
                 org.replikativ/ansatz {:mvn/version "0.2.748"}}}
 
   ;; The kernel suite in two halves, each finishing cold in one JVM
@@ -97,19 +99,31 @@
    :extra-deps {io.github.protojure/core {:mvn/version "3.0.1"}
                 io.github.protojure/google.protobuf {:mvn/version "2.0.1"}}}
 
+  ;; The namespaces for agents, against the released autonomous library; use
+  ;; with :test, or run scripts/autonomous-tests.sh:
+  ;;   clojure -M:test:test-autonomous -d test-autonomous
+  ;; An application that loads them brings its own version. :test does not have
+  ;; the library, so the main suite shows that it is optional. 0.3.7 is the
+  ;; first version with the machine port.
+  :test-autonomous
+  {:extra-paths ["test-autonomous"]
+   :extra-deps {io.github.hive-agi/autonomous {:mvn/version "0.5.0"}}}
+
   ;; Real model checks. Create classes/ before starting the REPL: tla-edn
   ;; writes its operator classes there, and TLC loads them from the classpath.
   :recife-test
   {:extra-paths ["test-recife" "classes"]
    :extra-deps {io.github.hive-agi/recife {:mvn/version "0.23.1"}
-                io.github.hive-agi/hive-recife {:mvn/version "0.2.5"
+                io.github.hive-agi/hive-recife {:mvn/version "0.2.7"
                                                :exclusions [pfeodrippe/recife]}}}
 
+  ;; :simple, because only then does the Closure compiler read the code: it
+  ;; refuses what :none lets pass, such as a parameter named `eval`.
   :cljs-check
   {:extra-paths ["examples"]
    :extra-deps {org.clojure/clojurescript {:mvn/version "1.12.145"}}
    :main-opts ["-m" "cljs.main"
-               "-co" "{:target :nodejs, :output-to \"target/cljs-smoke.js\", :optimizations :none}"
+               "-co" "{:target :nodejs, :output-to \"target/cljs-smoke.js\", :optimizations :simple}"
                "-c" "hive-domain.examples.bazaar"]}
 
   :build

@@ -69,6 +69,15 @@ jobs:
         working-directory: modules/emit-js
         run: clojure -P
 
+      # The contracts are tested on a plan made from a proto file.
+      - name: Setup protoc
+        run: |
+          if ! command -v protoc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y protobuf-compiler
+          fi
+          protoc --version
+
       # Before the deploy: a published version cannot be replaced. Against the core
       # of this commit, then against the published one, which is what a consumer
       # gets.

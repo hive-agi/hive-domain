@@ -87,11 +87,16 @@
         (testing "the bundle conforms and every status is backed by its data"
           (is (nil? (evidence/explain bundle)) (pr-str (evidence/explain bundle)))
           (is (= [] (evidence/audit bundle))))
-        (testing "the inductive invariant assumes the one a step breaks: not proven"
-          (is (= :unproven (get-in invariants [conserved :status])))
-          (is (= [low] (get-in bundle [:inductive machine conserved :assumes-unproven])))
-          (testing "while as a plain law over arbitrary states it is not provable"
-            (is (= :unproven (get-in bundle [:laws conserved :status])))))
+        (testing "the inductive invariant is proven by kernel certificates that do
+                  not assume the one a step breaks"
+          (is (= :proven (get-in invariants [conserved :status])))
+          (is (= #{conserved}
+                 (into #{} (mapcat #(get-in bundle [:certificates % :assumes]))
+                       (get-in invariants [conserved :obligations]))))
+          (testing "and so is its law entry, without a certificate: over arbitrary
+                    states it is not provable"
+            (is (= {:kind :invariant :status :proven}
+                   (get-in bundle [:laws conserved])))))
         (testing "the invariant a step breaks is not proven, and liveness never is"
           (is (= :unproven (get-in invariants [low :status])))
           (is (= :open (get-in bundle [:inductive machine low :status])))
@@ -113,10 +118,14 @@
                               [:<= [:get [:var :state] :n] 3])
                     stored))))
           (testing "a tampered certificate fails verification"
-            ;; `floor` is stamped :proven by its certificate, so the stamp is
-            ;; unsupported; a certificate no stamp rests on fails on replay
+            ;; `floor` and `conserved` are stamped :proven by theirs, so the stamp
+            ;; is unsupported; the one `low` has, on which no stamp rests, fails
+            ;; on replay
             (doseq [[id reason] [[(keyword (namespace machine) "floor") :unsupported]
                                  [(first (get-in invariants [conserved :obligations]))
+                                  :unsupported]
+                                 [(first (filter (:certificates stored)
+                                                 (get-in invariants [low :obligations])))
                                   :certificate-failed]]
                     :let [tampered (assoc-in stored [:certificates id :prop]
                                              '(= Int 1 1))

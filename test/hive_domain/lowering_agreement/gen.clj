@@ -23,9 +23,9 @@
   "A non-zero divisor: `:quot` and `:mod` are undefined at zero."
   (gen/choose 1 6))
 
-(def non-negative-int
-  "A dividend `:quot` may take on every backend (see `division`)."
-  (gen/choose 0 6))
+(def divisor
+  "A non-zero divisor of either sign."
+  (gen/one-of [positive-int (gen/choose -6 -1)]))
 
 (def literal-int
   "An integer, bare or wrapped in `[:literal n]`."
@@ -49,14 +49,11 @@
   (gen/fmap (fn [t] [:- t]) sub))
 
 (defn- division
-  "`[:mod t n]` by a literal divisor, and `[:quot t n]` over a NON-NEGATIVE
-   dividend: TLA+'s `\\div` is Euclidean and Clojure's `quot` truncates toward
-   zero, so the two disagree on a negative dividend (-7 / 2 is -4 there, -3
-   here) and `%` agrees on both signs. `hive-domain.expr-test` pins that
-   difference; the TLC agreement runs the fragment the two share."
+  "`[:quot t n]` by a literal divisor of either sign, and `[:mod t n]` by a
+   positive one: TLC has no value of `%` for a negative divisor."
   [sub]
   (gen/one-of
-   [(gen/fmap (fn [[t n]] [:quot t n]) (gen/tuple non-negative-int positive-int))
+   [(gen/fmap (fn [[t n]] [:quot t n]) (gen/tuple sub divisor))
     (gen/fmap (fn [[t n]] [:mod t n]) (gen/tuple sub positive-int))]))
 
 (defn closed-int
@@ -97,8 +94,7 @@
 
 (defn wide-int
   "Closed integers, plus `:min` and `:max` of two terms, `:if`, the unary
-   minus and `:mod` (TLA+ and the evaluator agree on it at both signs;
-   `:quot` is left to `case-int` for the reason `division` gives)."
+   minus, and `:mod` and `:quot` as `division` draws them."
   [depth]
   (if (zero? depth)
     literal-int
@@ -106,7 +102,7 @@
      [literal-int
       (arithmetic wide-int [:+ :- :*] depth)
       (negation (wide-int (dec depth)))
-      (gen/fmap (fn [[t n]] [:mod t n]) (gen/tuple (wide-int (dec depth)) positive-int))
+      (division (wide-int (dec depth)))
       (gen/fmap (fn [[op a b]] [op a b])
                 (gen/tuple (gen/elements [:min :max])
                            (wide-int (dec depth)) (wide-int (dec depth))))
@@ -203,7 +199,7 @@
      [open-int-leaf
       (arithmetic open-int [:+ :- :*] depth)
       (negation (open-int (dec depth)))
-      (gen/fmap (fn [[t n]] [:mod t n]) (gen/tuple (open-int (dec depth)) positive-int))
+      (division (open-int (dec depth)))
       (gen/fmap (fn [[op a b]] [op a b])
                 (gen/tuple (gen/elements [:min :max])
                            (open-int (dec depth)) (open-int (dec depth))))])))

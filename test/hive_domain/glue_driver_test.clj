@@ -16,10 +16,8 @@
 (def projection (glue/manifest spec table))
 
 (defn- config [clock leaf]
-  (let [effects (remove #(= :pure (:effect %)) (:bindings table))]
-    {:clock clock :timeout-ns 10
-     :leaves (into {} (map (juxt :effect (constantly leaf))) effects)
-     :failure-paths (into {} (map (juxt :transition (constantly {:transition :uci/transport-failed :input {}}))) effects)}))
+  {:clock clock :timeout-ns 10
+   :leaves (into {} (comp (map :effect) (remove #{:pure}) (map (juxt identity (constantly leaf)))) (:bindings table))})
 
 (defn- problem [f]
   (try (f) nil (catch clojure.lang.ExceptionInfo e (ex-data e))))
@@ -65,26 +63,6 @@
         (doseq [invoke [#(generated-preview) #(generated-driver runtime)]]
           (is (= [:manifest-mismatch :uci/go :effect]
                  ((juxt :reason :transition :field) (problem invoke)))))))))
-
-(deftest construction-checks-leaves-and-modeled-failure-for-each-effect
-  (let [runtime (config (constantly 0) (fn [_ _]))
-        make #(driver/driver spec table %)]
-    (doseq [[options why id]
-            [[(dissoc runtime :failure-paths) :missing-failure-path :uci/best-move]
-             [(update runtime :failure-paths dissoc :uci/go) :missing-failure-path :uci/go]
-             [(assoc-in runtime [:failure-paths :uci/go :transition] :uci/crash) :missing-failure-path :uci/go]
-             [(assoc-in runtime [:failure-paths :uci/go :input] {:extra true}) :bad-failure-input :uci/go]
-             [(update runtime :leaves dissoc :wire/go) :missing-leaf :uci/go]]]
-      (is (= [why id] ((juxt :reason :transition) (problem #(make options))))))
-    (let [mapping (update table :bindings (fn [rows] (mapv #(if (= :uci/crash (:transition %))
-                                                            (assoc % :effect :pure) %) rows)))
-          options (-> runtime
-                      (update :leaves dissoc :engine/release)
-                      (update :failure-paths dissoc :uci/crash)
-                      (assoc-in [:failure-paths :uci/launch :transition] :uci/crash))]
-      (is (= [:disabled-failure-path :uci/launch :down]
-             ((juxt :reason :transition #(get-in % [:state :phase]))
-              (problem #(driver/driver spec mapping options))))))))
 
 (defn- setup [leaf]
   (let [now (atom 0)]
@@ -146,7 +124,7 @@
       (is (= (select-keys (snapshot) [:state :version]) (replay rows)))
       (is (every? #(= (select-keys projection [:spec-hash :binding-hash])
                       (select-keys % [:spec-hash :binding-hash])) rows))
-      (is (every? #(= :hive-domain.glue/driver-v1 (:driver %)) rows)))))
+      (is (every? #(= :hive-domain.glue/driver-v2 (:driver %)) rows)))))
 
 (deftest acknowledged-failure-is-not-success-and-unknown-is-quarantined
   (doseq [[send outcome quarantine?] [[(fn [_ done!] (done! :failure)) :failure false]
@@ -155,16 +133,18 @@
                                       [(fn [_ done!] (done! {:ok {:phase :idle}})) :ambiguous true]]]
     (let [{:keys [port runtime]} (setup send)
           {:keys [submit! snapshot]} port
-          {:keys [dispatch! journal]} runtime]
+          {:keys [dispatch! journal internal!]} runtime]
       (is (= :reserved (:outcome (submit! 0 :uci/launch {}))))
       (dispatch!)
       (is (= [:reserved :dispatched outcome] (mapv :outcome (journal))))
       (is (= {:transition :uci/transport-failed :input {}} (:failure-step (peek (journal)))))
-      (is (= {:state {:phase :down :positioned false} :version 1 :quarantined? quarantine?}
+      (is (= {:state {:phase :failed :positioned false} :version 1 :quarantined? quarantine?
+              :in-flight nil
+              :last-settled {:intent-id 0 :transition :uci/launch :outcome outcome :version 1}}
              (snapshot)))
       (is (= (select-keys (snapshot) [:state :version]) (replay (journal))))
       (is (nil? (dispatch!)))
-      (is (= (if quarantine? :refused :reserved) (:outcome (submit! 1 :uci/launch {})))))))
+      (is (= (if quarantine? :refused :reserved) (:outcome (internal! 1 :uci/crash {})))))))
 
 (deftest expiry-remains-visible-while-leaf-is-stalled
   (let [started (promise) release (promise) settled (promise)

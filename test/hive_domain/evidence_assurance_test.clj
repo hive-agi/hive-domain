@@ -228,8 +228,10 @@
 
 (deftest a-requirement-is-met-by-the-level-it-names-and-by-anything-stronger
   (doseq [[required reached] [[:model-checked :model-checked] [:model-checked :proven]]]
-    (let [domain (tank {:law required})
-          proven? (= :proven reached)
+    (let [proven? (= :proven reached)
+          ;; a law no machine lists is proven by its own certificate alone
+          domain (cond-> (tank {:law required})
+                   proven? (assoc-in [:machines machine :invariants] []))
           b (if proven?
               (evidence/bundle (assoc (domain/compile-domain domain)
                                       :proofs {:tank/low {:law :tank/low
@@ -306,7 +308,7 @@
         (is (= :model-checked (:reached (:law by-kind))))
         (is (= :model-checked (:reached (:invariant by-kind))))
         (is (= :fail (:verdict (:invariant by-kind)))))))
-  (testing "model-checked only on another machine's run, the invariant row stays :unproven"
+  (testing "model-checked only on another machine's run, both rows stay :unproven"
     (let [domain (assoc-in (tank {:law :proven}) [:laws :tank/low :targets] #{:sample})
           b (bundle domain {:model-checks {:other/machine {:verdict :ok
                                                            :distinct-states 4
@@ -314,7 +316,7 @@
           by-kind (into {} (map (juxt :kind identity))
                         (filter #(= :tank/low (get-in % [:subject :law]))
                                 (rows-of domain b)))]
-      (is (= :model-checked (:reached (:law by-kind))))
+      (is (= :unproven (:reached (:law by-kind))))
       (is (= :unproven (:reached (:invariant by-kind)))))))
 (deftest a-surviving-guard-mutant-sinks-the-transition-whatever-its-laws
   (let [domain (tank {:step :proven :transition :tested})

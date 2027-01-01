@@ -6,9 +6,13 @@
    offers no verifier at all, is rejected rather than believed."
   (:require [hive-domain.lower.ansatz :as ansatz]
             [hive-domain.resource :as resource]
+            [hive-domain.stage :as stage]
             [clojure.edn :as edn]
             [hive-domain.induction :as induction]
-            [hive-domain.lower.obligation-id :as oid]))
+            [hive-domain.lower.obligation-id :as oid]
+            [hive-domain.fresh :as fresh]
+            [hive-domain.lower.inductive :as inductive]
+            [hive-domain.joint-retry :as joint-retry]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -47,15 +51,22 @@
                       (mapcat (fn [[_ machine]] (get-in machine [:ansatz :obligations]))
                               (:machines artifact))))
 
-(defn- every-obligation
-  "The laws' and the machines' obligations by id. Throws when two have one id,
+(defn declared-obligations
+  "A collision-checked index of all declarations. Throws when two have one id,
    and when a machine's has the id of any law, one without an obligation
-   included: a result under that id would be read as the law's."
+   included: a result under that id would be read as the law's. Build it before
+   filtering, proving or replaying, so no claimant can shadow an earlier
+   obligation."
   [artifact]
   (let [generated (machine-obligations artifact)
         laws (into {} (map (fn [[id law]] [id {:law id :kind (:kind law)}])) (:laws artifact))]
     (oid/distinct-index laws generated)
     (into (obligations artifact) generated)))
+
+(defn- every-obligation
+  "The laws' and the machines' obligations by id, collision-checked."
+  [artifact]
+  (declared-obligations artifact))
 
 (defn- rejected
   "The result of an obligation the kernel refused, or whose certificate does
@@ -141,13 +152,23 @@
    failure when the check ran out of one (heap, stack, budget, time), nil
    otherwise; `message` the throw's or the prover's own message. Carries the
    closed-set `:reason` (`:kernel-error`, `:solver-budget`, `:timeout`) and,
-   for a resource failure, the cause, the limit hit and what to raise."
+   for a resource failure, the cause, the limit hit and what to raise. A stage
+   that ran past its bound adds its report as `:overrun`, under the
+   obligation's own subject."
   [obligation failure message]
-  (cond-> {:law (:law obligation)
-           :status :error
-           :error (or (:message failure) message)
-           :reason (if failure (resource/reason-of failure) :kernel-error)}
-    failure (merge (select-keys failure [:cause :resource :limit :raise]))))
+  (let [{:keys [overrun]} failure
+        subject (select-keys obligation [:law :machine :invariant :transition :input])]
+    (cond-> {:law (:law obligation)
+             :status :error
+             :error (or (:message failure) message)
+             :reason (if failure (resource/reason-of failure) :kernel-error)}
+      failure (merge (select-keys failure [:cause :resource :limit :raise]))
+      overrun (assoc :overrun (merge subject overrun)))))
+
+(defn- raised-outcome
+  "The `error-outcome` of an obligation whose check threw `error`."
+  [obligation error]
+  (error-outcome obligation (resource/classify error) (ex-message error)))
 
 (defn- certificate-failure
   "The named resource failure an `:error` certificate carries: the one the
@@ -164,7 +185,8 @@
    verifier ran out of a resource and reached no verdict."
   [obligation lowered certificate verify]
   (cond
-    (not (states-the-lowered-theorem? lowered certificate))
+    (or (not (states-the-lowered-theorem? lowered certificate))
+        (and (contains? certificate :law-id) (not= (:law obligation) (:law-id certificate))))
     (rejected obligation :certificate-statement-mismatch certificate)
 
     (nil? verify) (rejected obligation :no-verifier certificate)
@@ -175,7 +197,9 @@
         (true? verdict)
         {:law (:law obligation)
          :status :proven
-         :certificate certificate
+         :certificate (cond-> (assoc certificate :law-id (:law obligation))
+                        (= :refinement (:kind obligation))
+                        (assoc :expression (:expression obligation)))
          :verified? true}
 
         (and (map? verdict) (::resource verdict))
@@ -183,76 +207,169 @@
 
         :else (rejected obligation (refusal-reason verdict) certificate)))))
 
+(defn- lowered-within
+  "`lowering` of `obligation` as the `:lower` stage of `limits`, or
+   `{::raised overrun}` past its bound."
+  [limits obligation]
+  (try (stage/run {:limits limits} :lower #(lowering obligation))
+       (catch Throwable error {::raised error})))
+
+(defn- proved-outcome
+  "The rule `attempt` applies to what `prove` answers for `lowered`."
+  [{:keys [prove verify]} obligation lowered]
+  (let [{::keys [raised] :as certificate}
+        (try (prove lowered)
+             (catch Throwable error {::raised error}))]
+    (if raised
+      (raised-outcome obligation raised)
+      (case (:status certificate)
+        :proven (verified-outcome obligation lowered certificate verify)
+        :refused (rejected obligation (if (keyword? (:reason certificate))
+                                        (:reason certificate)
+                                        :kernel-refused)
+                           certificate)
+        :refuted {:law (:law obligation)
+                  :status :refuted
+                  :counterexample (:counterexample certificate)}
+        :error (error-outcome obligation (certificate-failure certificate)
+                              (:error certificate))
+        (rejected obligation :unrecognized-certificate certificate)))))
+
 (defn attempt
   "Run one obligation through `backend` and rule on what comes back.
 
-   `backend` is `{:prove f :verify g}`. The obligation is lowered first and `f`
+   `backend` is `{:prove f :verify g}`, with the stage `:limits` it runs under
+   (`hive-domain.stage/limits`) when it declares any. The obligation is lowered first and `f`
    receives the LOWERED theorem (`:theorem :params :prop :tactics`), never the
    raw AST; an obligation the lowering refuses is `:unsupported` and `f` is
    never called. Only a certificate whose `:status` is `:proven`, that names the
    theorem and proposition that were lowered, AND for which `g` returns exactly
-   `true` is admitted.
+   `true` is admitted. That of a refinement obligation is given the
+   `:expression` it proves, so that a bundle says which tree it is about.
 
    A RESOURCE stop is never a refusal of the proof: a prover or a verifier
    that runs out of heap, stack, solver budget or wall-clock time answers
    `:status :error`, with `:reason` one of `:kernel-error`, `:solver-budget`
    or `:timeout` and, for a named resource failure, the `:cause`, the
    `:resource`, the `:limit` hit and what to `:raise` (see
-   `hive-domain.resource`). A certificate the kernel refused is
+   `hive-domain.resource`), and `:overrun`, the stage's report, when a stage
+   ran past its bound. A certificate the kernel refused is
    `:status :rejected` with its reason and keeps the prover's own message as a
    top-level `:error`. Both stay not-proven."
-  [{:keys [prove verify]} obligation]
-  (let [lowered (lowering obligation)]
-    (if (not= :lowered (:status lowered))
-      (unsupported obligation lowered)
-      (let [{::keys [raised] :as certificate}
-            (try (prove lowered)
-                 (catch Throwable error {::raised error}))]
-        (if raised
-          (error-outcome obligation (resource/classify raised) (ex-message raised))
-          (case (:status certificate)
-            :proven (verified-outcome obligation lowered certificate verify)
-            :refused (rejected obligation (if (keyword? (:reason certificate))
-                                            (:reason certificate)
-                                            :kernel-refused)
-                             certificate)
-            :refuted {:law (:law obligation)
-                      :status :refuted
-                      :counterexample (:counterexample certificate)}
-            :error (error-outcome obligation (certificate-failure certificate)
-                                  (:error certificate))
-            (rejected obligation :unrecognized-certificate certificate)))))))
+  [{:keys [limits] :as backend} obligation]
+  (let [{::keys [raised] :as lowered} (lowered-within limits obligation)]
+    (cond
+      raised (raised-outcome obligation raised)
+      (not= :lowered (:status lowered)) (unsupported obligation lowered)
+      :else (proved-outcome backend obligation lowered))))
 
 (def ^:private inductive-keys
   "What an inductive obligation's result keeps of the obligation it answers."
-  [:machine :invariant :kind :transition :input :assumes])
+  [:machine :invariant :liveness :kind :transition :input :assumes])
+
+(defn owned-result?
+  "True for a proven result indexed by its own declared subject: the result's
+   `:law` and certificate `:law-id` (when present) agree with `id`, and every
+   subject coordinate the result carries agrees with the declaration. What a
+   proof assumed is no part of its subject, since a step can be proven again
+   from fewer invariants; the result and its certificate must record the same."
+  [id declared {:keys [certificate assumes] :as result}]
+  (and (some? declared)
+       (= :proven (:status result))
+       (true? (:verified? result))
+       (= id (:law declared) (:law result))
+       (contains? #{nil id} (:law-id certificate))
+       (= assumes (:assumes certificate))
+       (every? (fn [[k v]] (= v (get declared k)))
+               (select-keys result (remove #{:assumes} inductive-keys)))))
 
 (defn- discharged
-  "`result` under the subject of the inductive obligation `declared`, its
-   certificate recording what the obligation assumed; a law's result as is."
-  [{:keys [machine assumes] :as declared} result]
-  (cond-> result
-    machine (->> (merge (select-keys declared inductive-keys)))
-    (and assumes (:certificate result)) (assoc-in [:certificate :assumes] assumes)))
+  "What `attempted` answers for the obligation `declared`, under its subject, the
+   certificate recording what the obligation assumed; a law's result as is. A
+   declared counterexample refutes the hint rather than being attempted."
+  [attempted {:keys [assumes counterexample] :as declared}]
+  (let [result (if counterexample
+                 {:law (:law declared) :status :refuted
+                  :counterexample counterexample}
+                 (attempted declared))]
+    (cond-> (merge (select-keys declared inductive-keys) result)
+      (and assumes (:certificate result)) (assoc-in [:certificate :assumes] assumes))))
+
+(defn- timely
+  "`attempt`, or the overrun of the `:run` stage once the run that started at
+   `started` has spent its limit: an obligation never attempted is open and
+   says so."
+  [{:keys [limits] :as backend} started obligation]
+  (let [limit-ms (:run (or limits stage/default-limits))
+        elapsed-ms (stage/elapsed-ms started)]
+    (if (< elapsed-ms limit-ms)
+      (attempt backend obligation)
+      (raised-outcome obligation
+                      (stage/overrun {:stage :run :limit-ms limit-ms
+                                      :elapsed-ms elapsed-ms})))))
+
+(defn- answering
+  "The function that answers one obligation through `backend`, in the run that
+   started at `started`."
+  [backend started]
+  (partial discharged (partial timely backend started)))
+
+(defn- answered-by
+  "`answer` of every obligation of `artifact` that `keep?` keeps, by id, with how
+   long each took as metadata."
+  [artifact answer keep?]
+  (let [timed (fn [[id declared]]
+                (let [begun (stage/now)
+                      result (answer declared)]
+                  {:results [id result] :elapsed [id (stage/elapsed-ms begun)]}))
+        rows (into [] (comp (filter (fn [[id declared]] (keep? id declared)))
+                            (map timed))
+                   (every-obligation artifact))]
+    (with-meta (into {} (map :results) rows)
+      {::elapsed-ms (into {} (map :elapsed) rows)})))
 
 (defn discharge
   "Attempt every obligation in `artifact` through `backend`, by obligation id:
-   a law id, or the id of one inductive obligation of a machine invariant. The
-   result of an inductive obligation also names its `:machine`, `:invariant`,
-   `:kind`, the invariants it `:assumes` and, for a step, its `:transition`
-   and `:input`; its certificate records `:assumes` too, so stored evidence
-   says what each proof rests on.
+   a law id, or the id of one inductive or ranking obligation of a machine. The
+   result of a machine obligation also names its `:machine` and `:kind`, the
+   invariant or liveness law, the invariants it `:assumes`, and for a step its
+   `:transition` and `:input`; its certificate records `:assumes` too, so
+   stored evidence says what each proof rests on. A concrete counterexample to
+   a ranking obligation refutes the hint, not the law.
 
    With `keep?`, only the obligations for which `(keep? id obligation)` is
-   true are attempted; the others never reach `backend`."
+   true are attempted; the others never reach `backend`.
+
+   Every obligation is answered, whatever the time: past the `:run` limit of
+   `backend` the rest are `:error` with reason `:timeout`, except one with a
+   declared counterexample, which is still `:refuted`. How long each took
+   is metadata of the answer, for `slowest`: the results are the same data on a
+   slow host and on a fast one."
   ([artifact backend]
    (discharge artifact backend (constantly true)))
   ([artifact backend keep?]
-   (into {}
-         (comp (filter (fn [[id declared]] (keep? id declared)))
-               (map (fn [[id declared]]
-                      [id (discharged declared (attempt backend declared))])))
-         (every-obligation artifact))))
+   (answered-by artifact (answering backend (stage/now)) keep?)))
+
+(defn slowest
+  "The `n` obligations of `results`, as `discharge` answered them, that took
+   the longest, slowest first: `{:id :elapsed-ms :status}` with the invariant
+   and transition of an inductive one and the reason of one not proven."
+  [results n]
+  (->> (::elapsed-ms (meta results))
+       (sort-by (fn [[id elapsed]] [(- elapsed) (str id)]))
+       (take n)
+       (mapv (fn [[id elapsed]]
+               (into {:id id :elapsed-ms elapsed}
+                     (select-keys (get results id)
+                                  [:invariant :transition :input :status :reason]))))))
+
+(defn overruns
+  "The report of every obligation of `results` whose stage ran past its bound,
+   ordered by obligation id, then those of the attempts `prove!` made again:
+   the result of such an attempt is not kept."
+  [results]
+  (into (into [] (keep (comp :overrun val)) (sort-by (comp str key) results))
+        (::retry-overruns (meta results))))
 
 (defn- laws-with-status
   [results status]
@@ -269,19 +386,19 @@
   "Invariant id -> report, from `found`, the results of one machine by
    invariant."
   [found]
-  (let [claims (update-vals found (fn [results]
-                                    {:proven? (empty? (failing-obligations results))
-                                     :assumes (induction/assumed (map :assumes results))}))
+  (let [claims (induction/claims (into [] cat (vals found)))
         established (induction/established claims)]
     (into {}
           (map (fn [[invariant results]]
                  (let [failing (failing-obligations results)
-                       open (induction/unproven-assumptions claims invariant)]
+                       open (induction/unproven-assumptions claims invariant)
+                       stopped (some :retry-stopped results)]
                    [invariant
                     (cond-> {:status (if (established invariant) :proven :open)
                              :obligations (count results)}
                       (seq failing) (assoc :failing failing)
-                      (and (empty? failing) (seq open)) (assoc :assumes-unproven open))])))
+                      (and (empty? failing) (seq open)) (assoc :assumes-unproven open)
+                      stopped (assoc :retry-stopped stopped))])))
           found)))
 
 (defn inductive-report
@@ -291,13 +408,14 @@
    same report (`hive-domain.induction/established`). Otherwise it is `:open`:
    `:failing` lists each obligation that is not proven, with the transition and
    input of a step; when every one is, `:assumes-unproven` names the assumed
-   invariants that are not. This is a claim about every reachable state of the
-   declared transitions and says nothing of liveness."
+   invariants that are not, and `:retry-stopped` says why it was not tried again
+   without them (`hive-domain.induction/settle`). This is a claim about every
+   reachable state of the declared transitions and says nothing of liveness."
   [results]
   (into (sorted-map)
         (map (fn [[machine found]]
                [machine (machine-report (group-by :invariant found))]))
-        (->> results vals (filter :machine) (group-by :machine))))
+        (->> results vals (filter :invariant) (group-by :machine))))
 
 (defn assurance
   "`artifact`'s assurance report recomputed from `results`.
@@ -322,26 +440,68 @@
                                             vec)})
       (seq inductive) (assoc :inductive inductive))))
 
+(defn- noting-overruns
+  "`answer` that also adds the overrun of each result to the atom `noted`."
+  [answer noted]
+  (fn [declared]
+    (let [{:keys [overrun] :as result} (answer declared)]
+      (when overrun (swap! noted conj overrun))
+      result)))
+
+(def ^:private fresh-artifacts (fresh/registry))
+
+(defn fresh-proof?
+  "Was this exact artifact produced by `prove!` in this process?"
+  [artifact]
+  (fresh/seen? fresh-artifacts artifact))
+
 (defn prove!
   "Discharge `artifact`'s obligations and return it with `:proofs` attached and
-   its assurance report recomputed."
-  [artifact backend]
-  (let [results (discharge artifact backend)]
-    (-> artifact
-        (assoc :proofs results)
-        (assoc-in [:report :assurance] (assurance artifact results)))))
+   its assurance report recomputed. When an invariant of a machine is not
+   proven, the steps of the others are proven again without assuming it, until
+   the ones that are left assume each other alone; a certificate records what
+   its proof assumed in the end. `:retry-limit` of `options` bounds these
+   attempts per machine, `joint-retry/default-limit` when absent or nil; under 0
+   nothing is proven a second time. The `:run` limit of `backend` holds for the
+   first round and these attempts together. The answer is remembered as made
+   here (`fresh-proof?`)."
+  ([artifact backend] (prove! artifact backend nil))
+  ([artifact backend {:keys [retry-limit]}]
+   (let [answer (answering backend (stage/now))
+         noted (atom [])
+         first-round (answered-by artifact answer (constantly true))
+         settled (joint-retry/settled artifact (noting-overruns answer noted)
+                                      (or retry-limit joint-retry/default-limit)
+                                      first-round)
+         results (vary-meta settled assoc ::retry-overruns @noted)]
+     (fresh/remember!
+      fresh-artifacts
+      (-> artifact
+          (assoc :proofs results)
+          (assoc-in [:report :assurance] (assurance artifact results)))))))
+
+(defn subject-of
+  "The declaration a proof result filed under the law `id` has to agree with:
+   the obligation `law` carries, or for a refinement law, whose obligations are
+   stated outside the artifact, its id and kind. Nil for any other law without
+   an obligation: no result is about it."
+  [id law]
+  (or (obligation law)
+      (when (= :refinement (:kind law)) {:law id :kind :refinement})))
 
 (defn certificate-index
   "The persistable certificate index of `artifact`'s proofs: obligation id ->
-   the certificate, for kernel-VERIFIED proofs only, each under the obligation
-   its result names as `:law`. Refuted, rejected, errored and unsupported
+   the certificate, for kernel-VERIFIED proofs only owned by the current
+   declaration (`owned-result?`). Refuted, rejected, errored and unsupported
    results never enter the index."
   [artifact]
-  (into (sorted-map)
-        (keep (fn [[id {:keys [law status verified? certificate]}]]
-                (when (and (= id law) (= :proven status) (true? verified?))
-                  [id certificate])))
-        (:proofs artifact)))
+  (let [laws (into {} (map (fn [[id law]] [id (subject-of id law)])) (:laws artifact))
+        declared (merge laws (declared-obligations artifact))]
+    (into (sorted-map)
+          (keep (fn [[id result]]
+                  (when (owned-result? id (get declared id) result)
+                    [id (:certificate result)])))
+          (:proofs artifact))))
 
 (defn write-index!
   "Persist `index` (see `certificate-index`) as EDN at `path`. Returns `path`."
@@ -373,17 +533,25 @@
   "Re-check every certificate of a stored `index` against `backend`'s kernel
    and `artifact`'s CURRENT obligations. A certificate is `:valid` only when
    the law is still an obligation, it still states the theorem lowering
-   produces today and records the invariants that theorem assumes
+   produces today under exactly the invariants it records as assumed
    (`states-obligation?`), and the kernel verifies it; otherwise it is `:stale`
-   (the law changed or vanished, or the record of its assumptions is missing
-   or differs) or `:invalid` (the kernel refused it)."
+   (the law changed or vanished, the certificate names another law, or the
+   record of its assumptions is missing or differs) or `:invalid` (the kernel
+   refused it). Whether the assumed invariants are proven themselves is
+   `hive-domain.evidence/audit`'s question."
   [artifact backend index]
   (let [declared (every-obligation artifact)
+        restate (joint-retry/restating artifact)
+        states? (fn [id {:keys [law-id] :as certificate}]
+                  (and (or (nil? law-id) (= id law-id))
+                       (states-obligation?
+                        (inductive/as-assumed restate (get declared id) certificate)
+                        certificate)))
         verify (:verify backend)]
     (into (sorted-map)
           (map (fn [[id certificate]]
                  [id (cond
-                       (not (states-obligation? (get declared id) certificate)) :stale
+                       (not (states? id certificate)) :stale
                        (nil? verify) :invalid
                        (true? (kernel-verdict verify certificate)) :valid
                        :else :invalid)]))
@@ -400,6 +568,35 @@
     (if-let [failure (resource/classify-message message)]
       {:status :error :error message ::resource failure}
       {:status :refused :error message :reason :kernel-refused})))
+
+(defn- proved-certificate
+  "What `ansatz-backend`'s `:prove` answers for `lowered`."
+  [prover persist {:keys [law theorem params prop tactics] :as lowered}]
+  (if-let [message (prover theorem params prop tactics)]
+    (prover-outcome message)
+    (if-let [address (persist lowered)]
+      {:status :proven
+       :law-id law
+       :theorem theorem
+       :params params
+       :prop prop
+       :tactics tactics
+       :artifact address
+       :prover :ansatz}
+      {:status :error :error "proof accepted but no artifact was stored"})))
+
+(defn- stored-verdict
+  "What `ansatz-backend`'s `:verify` answers for a certificate."
+  [verify-artifact {:keys [theorem params prop artifact]}]
+  (if (nil? artifact)
+    :artifact-missing
+    (let [verdict (verify-artifact artifact theorem params prop)]
+      ;; a named resource refusal passes through as itself: the kernel reached
+      ;; no verdict, so `attempt` answers :error
+      (if (or (true? verdict) (keyword? verdict)
+              (and (map? verdict) (:reason verdict)))
+        verdict
+        false))))
 
 (defn ansatz-backend
   "A `{:prove :verify}` backend over the ports of hive-ansatz.
@@ -423,27 +620,19 @@
    The certificate carries hive-ansatz's ArtifactRef keys (`:law-id :theorem
    :artifact :prover`) plus the statement it discharges (`:params :prop
    :tactics`). `:verify` re-checks the STORED artifact, not the prover's say-so,
-   and answers false when the certificate carries no artifact."
-  [{:keys [prover persist verify-artifact]}]
-  {:prove (fn [{:keys [law theorem params prop tactics] :as lowered}]
-            (if-let [message (prover theorem params prop tactics)]
-              (prover-outcome message)
-              (if-let [address (persist lowered)]
-                {:status :proven
-                 :law-id law
-                 :theorem theorem
-                 :params params
-                 :prop prop
-                 :tactics tactics
-                 :artifact address
-                 :prover :ansatz}
-                {:status :error :error "proof accepted but no artifact was stored"})))
-   :verify (fn [{:keys [theorem params prop artifact]}]
-             (if (nil? artifact)
-               :artifact-missing
-               (let [verdict (verify-artifact artifact theorem params prop)]
-                 ;; a named resource refusal passes through as itself: the
-                 ;; kernel reached no verdict, so `attempt` answers :error
-                 (if (or (true? verdict) (keyword? verdict)
-                         (and (map? verdict) (:reason verdict)))
-                   verdict false))))})
+   and answers false when the certificate carries no artifact.
+
+   Each port runs as a stage under `limits`, overrides of
+   `hive-domain.stage/default-limits`: `:prover` as `:prove`, `:persist` as
+   `:encode`, `:verify-artifact` as `:verify`."
+  ([ports]
+   (ansatz-backend ports nil))
+  ([ports limits]
+   (let [limits (stage/limits limits)
+         staged (fn [stage port] (stage/bounded {:limits limits} stage (get ports port)))
+         prover (staged :prove :prover)
+         persist (staged :encode :persist)
+         verify-artifact (staged :verify :verify-artifact)]
+     {:limits limits
+      :prove #(proved-certificate prover persist %)
+      :verify #(stored-verdict verify-artifact %)})))

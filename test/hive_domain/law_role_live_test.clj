@@ -9,6 +9,7 @@
             [hive-domain.kernel-skip :as kernel]
             [hive-domain.module :as module]
             [hive-domain.recife-port :as recife-port]
+            [hive-domain.refused-machine :as refused]
             [hive-domain.tools :as tools]
             [hive-domain.workspace :as workspace]
             [hive-domain.core :as domain]
@@ -92,6 +93,14 @@
       (catch clojure.lang.ExceptionInfo e
         (into (sorted-set) (map :reason) (:errors (ex-data e)))))))
 
+(defn- kernel-status
+  "The status the kernel gives `law` of a `spec` that `check` refuses only for a
+   step that breaks a law, so that `prove` never asks the kernel."
+  [spec law]
+  (let [backend (proof/ansatz-backend (workspace/ansatz-ports (temp-dir)))
+        proved (proof/prove! (refused/step-breaks-only spec) backend)]
+    (get-in (evidence/bundle proved {:module "shared"}) [:laws law :status])))
+
 (deftest ^:kernel no-false-shared-law-is-stamped-by-a-real-prove
   (if (nil? (workspace/ansatz-ports (temp-dir)))
     (kernel/skip! "the live prove run was not measured")
@@ -117,30 +126,29 @@
   ;; The operation takes x up to 1 and the transition up to 3.
   (if (nil? (workspace/ansatz-ports (temp-dir)))
     (kernel/skip! "the live prove run was not measured")
-    (let [stamp (fn [limit params {:keys [operation? low-methods]}]
+    (let [stamp (fn [limit params {:keys [operation? low-methods by] :or {by (comp last prove!)}}]
                   (let [run (str "use" (System/nanoTime))
                         id #(keyword run %)
                         method (fn [input] {:signature [(id input)] :output (id "low")
                                             :law (id "law")})]
-                    (last (prove!
-                           (cond-> (-> (shared-spec run 1 {} [:<= (x :input) limit] true)
-                                       (assoc-in [:types (id "low")]
-                                                 [:map {:closed true} [:x [:int {:min 0 :max 1}]]])
-                                       (assoc-in [:machines (id "m") :transitions (id "set")
-                                                  :input-domain] [{:x 0} {:x 3}])
-                                       (assoc-in [:laws (id "law") :params]
-                                                 (into {} (for [[p t] params] [p (id t)])))
-                                       (assoc :operations {(id "op") {:methods [(method "low")]}}))
-                             (not operation?) (dissoc :operations)
-                             low-methods (-> (update-in [:laws (id "law")] dissoc :checked-on)
-                                             (assoc-in [:operations (id "op") :methods]
-                                                       (mapv method low-methods))))
-                           (id "law")))))
+                    (by (cond-> (-> (shared-spec run 1 {} [:<= (x :input) limit] true)
+                                    (assoc-in [:types (id "low")]
+                                              [:map {:closed true} [:x [:int {:min 0 :max 1}]]])
+                                    (assoc-in [:machines (id "m") :transitions (id "set")
+                                               :input-domain] [{:x 0} {:x 3}])
+                                    (assoc-in [:laws (id "law") :params]
+                                              (into {} (for [[p t] params] [p (id t)])))
+                                    (assoc :operations {(id "op") {:methods [(method "low")]}}))
+                          (not operation?) (dissoc :operations)
+                          low-methods (-> (update-in [:laws (id "law")] dissoc :checked-on)
+                                          (assoc-in [:operations (id "op") :methods]
+                                                    (mapv method low-methods))))
+                        (id "law"))))
           shared {:operation? true}]
-      (testing "false at the step"
-        (is (= :unproven (stamp 1 {} shared)))
-        (is (= :unproven (stamp 1 {:state "state"} shared)))
-        (is (= :unproven (stamp 1 {} {:operation? false}))))
+      (doseq [[params uses] [[{} shared] [{:state "state"} shared] [{} {:operation? false}]]]
+        (testing (str "false at the step " (pr-str params uses))
+          (is (= :step-violates-law (stamp 1 params uses)) "prove refuses the spec")
+          (is (= :unproven (stamp 1 params (assoc uses :by kernel-status))) "the kernel alone")))
       (testing "true at both uses"
         (is (= :proven (stamp 3 {} shared)))
         (is (= :proven (stamp 3 {:state "state"} shared))))
@@ -155,13 +163,13 @@
   ;; The machine reaches n = 3 and the step fires at 2; the narrow type ends at 1.
   (if (nil? (workspace/ansatz-ports (temp-dir)))
     (kernel/skip! "the live prove run was not measured")
-    (let [stamp (fn [step-type params limit]
+    (let [stamp (fn [by step-type params limit]
                   (let [run (str "narrow" (System/nanoTime))
                         id #(keyword run %)
                         n [:get [:var :state] :n]
                         up-to (fn [m] [:map {:closed true} [:n [:int {:min 0 :max m}]]])
                         outcome
-                        (prove!
+                        (by
                          {:domain/id (id "v1") :domain/version "0.1.0"
                           :types {(id "state") (up-to 3) (id "low") (up-to 1) (id "in") [:enum :go]}
                           :laws {(id "law") {:kind :relation :params (update-vals params id)
@@ -178,11 +186,12 @@
                     (if (vector? outcome) (peek outcome) outcome)))]
       (testing "the transition declares the narrow type"
         (doseq [params [{} {:state "low"} {:state "state"} {:s "low"}]]
-          (is (contains? (stamp "low" params 1) :transition-state-differs) (pr-str params))))
+          (is (contains? (stamp prove! "low" params 1) :transition-state-differs) (pr-str params))))
       (testing "it declares the machine's"
-        (is (= :unproven (stamp "state" {} 1)))
-        (is (= :unproven (stamp "state" {:state "state"} 1)))
-        (is (= :proven (stamp "state" {} 3)))))))
+        (doseq [params [{} {:state "state"}]]
+          (is (= #{:step-violates-law} (stamp prove! "state" params 1)) "prove refuses the spec")
+          (is (= :unproven (stamp kernel-status "state" params 1)) "the kernel alone"))
+        (is (= :proven (stamp prove! "state" {} 3)))))))
 
 (deftest ^:kernel an-invariant-is-not-proven-beside-a-wider-transition
   ;; The machine is typed 0..`machine-max` and its transition 0..3, over states of
@@ -233,3 +242,73 @@
           (is (= 1 exit))
           (is (contains? #{:unproven :failed} status)))))
     (kernel/skip! "the wider transition was not measured")))
+
+(deftest ^:kernel a-step-law-that-another-machine-lists-is-refused
+  ;; The law is checked on a counter 0..1 and listed by one of 0..3, which
+  ;; reaches n = 2, where it is false.
+  (if-let [ports (workspace/ansatz-ports (temp-dir))]
+    (let [n [:get [:var :state] :n]
+          counter (fn [id label top]
+                    (let [step (id (str label "-inc"))]
+                      {:state (id label) :initial {:n 0} :invariants [] :liveness []
+                       :terminal [:= n top]
+                       :transitions {step {:id step :state (id label)
+                                           :input (id "in") :input-domain [:go]
+                                           :guard [:< n top] :updates {:n [:+ n 1]}}}}))
+          up-to (fn [top] [:map {:closed true} [:n [:int {:min 0 :max top}]]])
+          spec (fn [run bucket]
+                 (let [id #(keyword run %)]
+                   (cond-> {:domain/id (id "v1") :domain/version "0.1.0"
+                            :types {(id "low") (up-to 1) (id "wide") (up-to 3)
+                                    (id "in") [:enum :go]}
+                            :laws {(id "law") {:kind :relation :params {}
+                                               :checked-on {:transition (id "low-inc")}
+                                               :assert [:<= n 1]}}
+                            :machines {(id "a") (counter id "low" 1)
+                                       (id "b") (counter id "wide" 3)}}
+                     bucket (assoc-in [:machines (id "b") bucket] [(id "law")]))))
+          run (fn [] (str "listed" (System/nanoTime)))
+          stamp (fn [bucket] (let [run (run)] (prove! (spec run bucket) (keyword run "law"))))
+          verdict (fn [bucket]
+                    (try
+                      (let [proved (proof/prove! (domain/compile-domain (spec (run) bucket))
+                                                 (proof/ansatz-backend ports))]
+                        (evidence/run-verdict (:domain proved)
+                                              (evidence/bundle proved {:module "listed"})))
+                      (catch clojure.lang.ExceptionInfo e
+                        (into (sorted-set) (map :reason) (:errors (ex-data e))))))]
+      (testing "listed by nobody, it is proven where it is checked"
+        (is (= :proven (peek (stamp nil))))
+        (is (= :verified (verdict nil))))
+      (doseq [bucket [:invariants :liveness]]
+        (testing (pr-str bucket)
+          (is (= #{:law-kind-mismatch} (stamp bucket)) "the real prove")
+          (is (= #{:law-kind-mismatch} (verdict bucket)) "no model check gathered"))))
+    (kernel/skip! "the listed step law was not measured")))
+
+(deftest ^:kernel prove-names-a-step-law-without-a-value
+  ;; The optional field :n is absent at the only step the machine takes.
+  (if (nil? (workspace/ansatz-ports (temp-dir)))
+    (kernel/skip! "the live prove run was not measured")
+    (let [n [:get [:var :state] :n]
+          done [:get [:var :state] :done]
+          run (str "absent" (System/nanoTime))
+          id #(keyword run %)]
+      (is (= #{:law-not-evaluable}
+             (prove! {:domain/id (id "v1") :domain/version "0.1.0"
+                      :types {(id "state") [:map {:closed true}
+                                            [:n {:optional true} [:int {:min 0 :max 3}]]
+                                            [:done :boolean]]
+                              (id "in") [:enum :go]}
+                      :laws {(id "law") {:kind :relation :params {}
+                                         :checked-on {:transition (id "finish")}
+                                         :assert [:<= n 2]}}
+                      :machines {(id "m") {:state (id "state") :initial {:done false}
+                                           :state-domain [{:done false} {:done true}]
+                                           :invariants [] :liveness [] :terminal [:= done true]
+                                           :transitions
+                                           {(id "finish") {:id (id "finish") :state (id "state")
+                                                           :input (id "in") :input-domain [:go]
+                                                           :guard [:= done false]
+                                                           :updates {:done true}}}}}}
+                     (id "law")))))))

@@ -71,38 +71,42 @@
          (concat (probe/spread enabled-bases steps) (probe/spread refused-bases refused)))))
 
 (defn- transition-evidence
-  "`{:cases [..] :exits [..]}` of one transition of the plan. `exported` are its
-   exported cases."
+  "`{:cases [..] :exits [..] :capped? bool}` of one transition of the plan.
+   `exported` are its exported cases."
   [{:keys [state-domain transitions]} state-record {:keys [id input-record checks]} exported]
   (let [declaration (assoc (get transitions id) :id id)
         records {:state state-record :input input-record}
         ask #(answer state-record declaration (mapv :refusal checks) %)
         rules (cons (declared/guard declaration false) (vals (:updates declaration)))
         known (into #{} (map #(select-keys % [:state :input])) exported)
-        near (into [] (remove known) (probe/around records rules (starting-points exported)))
+        {:keys [points capped?]} (probe/around records rules (starting-points exported))
+        near (into [] (remove known) points)
         far (remove (into known near)
                     (probe/anywhere records {:state state-domain
                                              :input (:input-domain declaration)}))]
     {:cases (into (into [] (comp (map ask) (filter :outcome)) near)
                   (comp (map ask) (filter :outcome) (take anywhere-limit)) far)
-     :exits (into [] (comp (map ask) (filter :field) (take exit-limit)) (concat near far))}))
+     :exits (into [] (comp (map ask) (filter :field) (take exit-limit)) (concat near far))
+     :capped? capped?}))
 
 ;; --- invariants ----------------------------------------------------------------
 
 (defn- invariant-table
   "Each invariant for every state of the validity table, then for states near it
-   and states the `cases` pass through. No row when there is no invariant."
+   and states the `cases` pass through, as `{:rows [..] :capped? bool}`. No row
+   and no cap when there is no invariant."
   [laws {:keys [state-record invariants]} states cases]
   (let [rules (mapv #(:expression (declared/claim (get laws (:id %)))) invariants)
-        points (map #(hash-map :state %) (probe/spread (+ enabled-bases refused-bases) states))
-        near (map :state (probe/around {:state state-record} rules points))
+        seeds (map #(hash-map :state %) (probe/spread (+ enabled-bases refused-bases) states))
+        {:keys [points capped?]} (probe/around {:state state-record} rules seeds)
         passed (probe/spread state-limit (distinct (keep identity (mapcat (juxt :state :next) cases))))]
     (if (seq rules)
-      (into [] (comp (distinct)
-                     (map #(hash-map :state % :holds (mapv (fn [rule] (expr/holds? rule {:state %}))
-                                                           rules))))
-            (concat states near passed))
-      [])))
+      {:rows (into [] (comp (distinct)
+                            (map #(hash-map :state % :holds (mapv (fn [rule] (expr/holds? rule {:state %}))
+                                                                  rules))))
+                   (concat states (map :state points) passed))
+       :capped? capped?}
+      {:rows [] :capped? false})))
 
 (defn evidence
   "What the model answers beside the cases of `export`, for the `plan` of a
@@ -114,7 +118,10 @@
       :invariants [{:state value :holds [bool ..]} ..]  a row for every row of the
                   validity table and for states outside it, one bool for each
                   invariant of the plan, in its order
-      :exits      [{:transition id :state value :input value :field FIELD} ..]}
+      :exits      [{:transition id :state value :input value :field FIELD} ..]
+      :capped?    true when the near cases of some transition or invariant
+                  reached `hive-domain.emit.web.probe/near-cases-limit` and the
+                  search stopped before nothing new appeared}
 
    An exit is a step from a state and an input of their types whose next state is
    not one. No exit among those tried does not show that there is none."
@@ -123,7 +130,9 @@
         by-transition (group-by :transition cases)
         found (mapv #(transition-evidence declared-machine state-record % (by-transition (:id %)))
                     transitions)
-        drawn (into [] (mapcat :cases) found)]
+        drawn (into [] (mapcat :cases) found)
+        invariants (invariant-table (:laws compiled) plan (map :state state-validity) drawn)]
     {:cases drawn
-     :invariants (invariant-table (:laws compiled) plan (map :state state-validity) drawn)
-     :exits (into [] (mapcat :exits) found)}))
+     :invariants (:rows invariants)
+     :exits (into [] (mapcat :exits) found)
+     :capped? (boolean (or (:capped? invariants) (some :capped? found)))}))

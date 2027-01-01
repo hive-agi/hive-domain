@@ -109,6 +109,14 @@
   "For :leads-to, :when is the required antecedent and :assert its eventual
    consequence. For :always-eventually, the state assertion must recur.
 
+   Temporal laws can request a ranking proof with :variant (a natural-valued
+   state Expr). Without explicit fairness the emitters assume WF(Next): the
+   :helpful set must be ALL transitions (default). With explicit fairness,
+   :helpful must name one weakly or strongly fair transition with ONE input
+   (default: the fair transitions). Its guard must hold throughout the pending
+   region, not merely alternate with another guard. A helpful move must change
+   state there. Unsupported hints leave the temporal check in place.
+
    `:assurance` is the evidence level the law requires (default `:tested`)."
   [:and
    [:map {:closed true}
@@ -116,6 +124,8 @@
     [:params [:map-of :keyword :qualified-keyword]]
     [:when {:optional true} Expression]
     [:assert Expression]
+    [:variant {:optional true} Expression]
+    [:helpful {:optional true} [:set {:min 1} :qualified-keyword]]
     [:targets [:set [:enum :sample :ansatz :stateful :recife]]]
     [:doc {:optional true} :string]
     ;; Requirement ids this law establishes. Traced and hashed, never lowered.

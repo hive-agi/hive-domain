@@ -12,7 +12,8 @@
  * The transitions, each also a function of state and input with the same answer:
  *   "horizon/save"  save, input Pass
  * For a transition t, tRefusal answers the refusal or null, and tEnabled a
- * boolean. Those two and the invariants expect values of their types.
+ * boolean, false for a state or an input outside its type. tRefusal and the
+ * invariants expect values of their types.
  *
  * Every number is an integer within the limits stated at its type. Round what a
  * browser measures before it goes in: 1.5 is out of every type.
@@ -170,10 +171,10 @@ export function saveRefusal(state_: State, input_: Pass): Refusal | null {
 }
 
 /**
- * True when the guard of :horizon/save holds.
+ * True when the guard of :horizon/save holds. False for a value outside its type.
  */
 export function saveEnabled(state_: State, input_: Pass): boolean {
-  return saveRefusal(state_, input_) === null;
+  return validateState(state_) === null && validatePass(input_) === null && saveRefusal(state_, input_) === null;
 }
 
 /**

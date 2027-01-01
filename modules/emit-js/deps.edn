@@ -6,7 +6,9 @@
  :deps
  {org.clojure/clojure         {:mvn/version "1.12.8"}
   ;; 0.5.0 is the first core with hive-domain.emit.web.port.
-  io.github.hive-agi/hive-domain {:mvn/version "0.5.2"}}
+  io.github.hive-agi/hive-domain {:mvn/version "0.5.2"}
+  ;; The gate of the contracts hands node its cases as JSON and reads its verdict.
+  metosin/jsonista            {:mvn/version "1.1.1"}}
 
  :aliases
  {:build

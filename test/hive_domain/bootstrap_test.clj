@@ -90,7 +90,7 @@
       (is (empty? (evidence/audit bundle)))
       (is (= ids (set (keys (:certificates bundle))) (set (keys (:laws bundle)))))
       (is (every? #(= :proven (:status %)) (vals (:laws bundle))))))
-  (is (= 8 (reduce + (map #(count (:certificates (boot/read-bundle %))) (keys (boot/trees)))))))
+  (is (= 7 (reduce + (map #(count (:certificates (boot/read-bundle %))) (keys (boot/trees)))))))
 
 (deftest defective-twins-are-refused-at-compile
   (doseq [[id replacement] [[:stamp-below? {:below? false}]
@@ -136,7 +136,7 @@
   (if-let [ports (tools/ansatz-ports boot/certificate-dir)]
     (let [backend (proof/ansatz-backend ports)
           certificates (mapcat #(vals (:certificates (boot/read-bundle %))) (keys (boot/trees)))]
-      (is (= 8 (count certificates) (count (set (map :artifact certificates)))
+      (is (= 7 (count certificates) (count (set (map :artifact certificates)))
              (count (set (map :theorem certificates)))))
       (doseq [id (keys (boot/trees))]
         (let [checked (boot/check-certificates backend id)]

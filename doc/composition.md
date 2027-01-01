@@ -54,7 +54,7 @@ which is a test, not a proof (6.1). The matrix does not cover timing (15).
 
 | evidence | what it ranges over | stamp |
 |---|---|---|
-| kernel proof (Ansatz, through `lower/inductive` and `proof/prove!`) | every state of the declared state TYPE: induction (init, and every step from any typed state satisfying all invariants) | `:proven` |
+| kernel proof (Ansatz, through `lower/inductive` and `proof/prove!`) | every state of the declared state TYPE: induction (init, and every step from any typed state satisfying the invariants its certificate lists under `:assumes`, all of them proven too) | `:proven` |
 | model check (TLC run by recife, driven by hive-recife) | the REACHABLE state graph of the Clojure step function, from the declared initial state, at the declared bounds | `:model-checked`, backend `:recife`, with the distinct-state count |
 | our explorer (`hive-test.stateful` on the product, or `system/product`'s own search) | the same reachable set, enumerated in Clojure | used for counts, mutants and trace generation; never a stamp stronger than `:tested` |
 | adapter conformance (hive-test) | finitely many traces replayed on handwritten code | `:tested`, with seeds |
@@ -273,8 +273,8 @@ compile path. It also demands that a transition's `:updates` name every state fi
 
 The explicit domain is a statement about execution (which states the interpreter, the stateful
 explorer and recife's `advance` will visit), not about proof. The kernel obligation for an
-invariant at a move is an implication quantified over all typed states with every invariant as
-hypothesis; the domain appears nowhere in it, so an explicit domain neither drops a state from
+invariant at a move is an implication quantified over all typed states with the machine's
+invariants as hypotheses (without those that failed, when it was proven again); the domain appears nowhere in it, so an explicit domain neither drops a state from
 the quantifier nor adds a hypothesis, and a kernel proof stays a proof over the type.
 Conversely a law can hold on the reachable set and still fail induction (true but not
 inductive); then the kernel refuses it, the model check passes, and the stamp is
@@ -696,7 +696,8 @@ f]]` per payload field, which bind the head payload to the input.
 Write `W(m)` for the fields move m updates and `R(φ)` for the fields law φ reads (the read paths
 `lower/ansatz/paths` already computes, ansatz.cljc:85-91). Let a component law φ of component C be
 proven inductive for C: an `:inductive-init` obligation plus one `:inductive-step` obligation per
-transition and input of C, with all of C's invariants as hypotheses (inductive.cljc:241-266).
+transition and input of C, with C's invariants as hypotheses (inductive.cljc:241-266). When some
+of them failed, the certificate rests on the others alone; the argument below needs no more.
 
 **Rule (Owicki-Gries interference freedom, specialised to flat interleaving).** φ, rewritten with
 C's prefix, is inductive in the product, with no new obligation, when every product move m

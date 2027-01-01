@@ -81,23 +81,29 @@
 ;; --- SHA-256 ---------------------------------------------------------------------
 ;; FIPS 180-4 over the UTF-8 bytes of the text, in exact modular arithmetic: a
 ;; word is an integer in [0, 2^32) and every operation is reduced mod 2^32 with
-;; `+` and `mod`, which a CLJS double holds exactly (products are split at 2^16
-;; so no intermediate passes 2^53). No host crypto, no bit-shift of a 32-bit
-;; word, so CLJ and CLJS answer the same digest.
+;; `+` and `mod`, which a CLJS double holds exactly (no intermediate passes
+;; 2^53). No host crypto, no bit-shift of a 32-bit word, so CLJ and CLJS answer
+;; the same digest.
 
 (def ^:private w 4294967296)
 
 (defn- mod32 [x] (mod x w))
 
-(defn- add32 [& xs] (mod32 (apply + xs)))
+(defn- add32
+  ([a b] (mod32 (+ a b)))
+  ([a b c] (mod32 (+ a b c)))
+  ([a b c d] (mod32 (+ a b c d))))
 
-(defn- mul32 [a b]
-  (mod32 (+ (mod (* (mod a 65536) b) w)
-            (* (mod (* (quot a 65536) b) 65536) 65536))))
+(def ^:private powers
+  "The powers of two from 2^0 to 2^32."
+  (vec (take 33 (iterate #(* 2 %) 1))))
 
-(defn- rotr [x n]
-  (add32 (quot x (mul32 1 (reduce * (repeat n 2))))
-         (mul32 (mod x (reduce * (repeat n 2))) (reduce * (repeat (- 32 n) 2)))))
+(defn- rotr
+  "The word `x` rotated right by `n`: its high part moved down, its low `n` bits
+   moved up. Both parts and their sum stay below 2^32."
+  [x n]
+  (let [low (nth powers n)]
+    (+ (quot x low) (* (mod x low) (nth powers (- 32 n))))))
 
 (defn- char-code-at [s i]
   #?(:clj (int (.charAt ^String s i)) :cljs (.charCodeAt s i)))
@@ -173,7 +179,7 @@
     (if (< i 64)
       (let [s1 (bit-xor (rotr e 6) (rotr e 11) (rotr e 25))
             ch (bit-xor (bit-and e f) (bit-and (mod32 (- 4294967295 e)) g))
-            t1 (add32 hh s1 ch (nth round-constants i) (nth w i))
+            t1 (add32 (+ hh s1) ch (nth round-constants i) (nth w i))
             s0 (bit-xor (rotr a 2) (rotr a 13) (rotr a 22))
             maj (bit-xor (bit-and a b) (bit-xor (bit-and a c) (bit-and b c)))]
         (recur (inc i) (mod32 (add32 t1 s0 maj)) a b c (mod32 (add32 d t1)) e f g))

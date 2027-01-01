@@ -17,26 +17,69 @@
 
 (declare below)
 
+(def ^:private value-forms
+  "Malli forms whose children are values or code, never schemas."
+  #{:enum := :not= :< :<= :> :>= :fn :re})
+
+(def ^:private entry-forms
+  "Malli forms whose children are entries, `[key properties? schema]`."
+  #{:map :multi :orn :andn :catn :altn})
+
+(defn- unfolded
+  "`[properties children]` of what follows the head of a form or the key of an
+   entry: Malli reads a map or nil in the first place as the properties."
+  [[candidate & others :as args]]
+  (if (and (seq args) (or (nil? candidate) (map? candidate)))
+    [candidate others]
+    [nil args]))
+
 (defn- below-entry
-  "`below` for a child of a `:map` form, the field's key leading the answer."
+  "`below` for the entry `child` of a form. One without a schema names the type
+   of its key."
   [types seen child]
   (if (vector? child)
-    (when-let [found (below types seen (rest child))]
-      (into [(first child)] found))
+    (let [[properties schemas] (unfolded (rest child))]
+      (if (contains? properties :registry)
+        []
+        (some #(below types seen %) (or (seq schemas) [(first child)]))))
     (below types seen child)))
 
+(defn- below-field
+  "`below-entry` for a child of a `:map` form, the field's key leading the
+   answer."
+  [types seen child]
+  (when-let [found (below-entry types seen child)]
+    (if (vector? child) (into [(first child)] found) found)))
+
+(defn- below-form
+  "`below` for a Malli form with a head. Its head is searched too: it may be the
+   name of a type."
+  [types seen [head & args]]
+  (let [[properties children] (unfolded args)
+        search (cond (= :map head) below-field
+                     (entry-forms head) below-entry
+                     :else below)]
+    (cond
+      (contains? properties :registry) []
+      (value-forms head) nil
+      :else (or (below types seen head)
+                (some #(search types seen %) children)))))
+
 (defn- below
+  "`path` for `form`. `seen` is a volatile of the type ids one search has met.
+   The search ends at the first `:registry`, so a type met before has none, or
+   is being searched now."
   [types seen form]
   (cond
     (and (keyword? form) (contains? types form))
-    (when-not (contains? seen form)
-      (below types (conj seen form) (get-in types [form :schema])))
+    (when-not (contains? @seen form)
+      (vswap! seen conj form)
+      (below types seen (get-in types [form :schema])))
+
+    (sequential? form) (below-form types seen form)
 
     (map? form)
     (if (contains? form :registry) [] (some #(below types seen %) (mapcat identity form)))
-
-    (and (vector? form) (= :map (first form)))
-    (some #(below-entry types seen %) (rest form))
 
     (coll? form)
     (some #(below types seen %) form)))
@@ -46,7 +89,7 @@
    one above every field, nil when there is none at any depth. A type of
    `types` (id -> `{:schema form}`) that the form names is searched as well."
   [types form]
-  (below types #{} form))
+  (below types (volatile! #{}) form))
 
 (defn errors
   "One error per type of the normalized `domain` whose schema carries a
