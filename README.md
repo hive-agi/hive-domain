@@ -2,7 +2,14 @@
 
 # hive-domain
 
+<!-- hive-badges -->
+
 [![Clojars Project](https://img.shields.io/clojars/v/io.github.hive-agi/hive-domain.svg)](https://clojars.org/io.github.hive-agi/hive-domain)
+[![cljdoc](https://cljdoc.org/badge/io.github.hive-agi/hive-domain)](https://cljdoc.org/d/io.github.hive-agi/hive-domain/CURRENT)
+[![release](https://github.com/hive-agi/hive-domain/actions/workflows/release.yml/badge.svg)](https://github.com/hive-agi/hive-domain/actions/workflows/release.yml)
+[![License: MIT + No Capture License 1.1](https://img.shields.io/badge/License-MITNC--1.1-blue.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
+<!-- /hive-badges -->
 
 A `.proto` file says which messages a service takes. It does not say when a call
 is allowed, or what must always stay true. With hive-domain you write these rules
