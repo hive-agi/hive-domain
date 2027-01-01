@@ -15,13 +15,14 @@
                               refused step is never an exception.
      (T state input)          the same answer, for the transition T
      (T-refusal state input)  the first false guard conjunct's refusal, or nil
-     (T-enabled state input)  true when the guard holds
+     (T-enabled state input)  true when the guard holds, false for a value outside
+                              its type, a missing one too
      (validate-R value)       nil for a value of the record type R, else its first
                               problem: nil is the good answer
      (invariant-I state)      one predicate per invariant
 
-   `T-refusal`, `T-enabled` and `invariant-I` expect values of their types; `step`
-   and `T` check them first. A guard with no refusal table refuses as
+   `T-refusal` and `invariant-I` expect values of their types; `step`, `T` and
+   `T-enabled` check them first. A guard with no refusal table refuses as
    `hive-domain.emit.web.plan/unnamed-refusal`.
 
    A problem is, in the order they are looked for:

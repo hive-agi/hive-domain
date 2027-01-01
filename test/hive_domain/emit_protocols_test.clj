@@ -542,6 +542,22 @@
              (:error (refusal-data (one-method-spec "Svc" rpc) {:backend backend})))
           (str (pr-str rpc) " " (name backend))))))
 
+(deftest a-name-that-is-no-proto-identifier-is-refused
+  (doseq [backend [:native :protojure]
+          bad ["S \"x\") (spit \"ran\" 1) (comment" "S,[]),(spit,\"ran\",1),(comment"
+               "a b" "a;b" "a-b" "a.b" "1a" "S\n" "\u00e9"]]
+    (testing (str (name backend) " " (pr-str bad))
+      (is (= [:hive-domain.emit.protocols/invalid-name :service bad]
+             ((juxt :error :kind :service)
+              (refusal-data (one-method-spec bad "Ping") {:backend backend}))))
+      (is (= [:hive-domain.emit.protocols/invalid-name :method bad]
+             ((juxt :error :kind :method)
+              (refusal-data (one-method-spec "Svc" bad) {:backend backend}))))))
+  (testing "names a proto file can hold"
+    (doseq [good ["Svc" "S_1" "_s" "snake_case"]]
+      (is (nil? (refusal-data (one-method-spec good "Ping") {})))
+      (is (nil? (refusal-data (one-method-spec "Other" good) {}))))))
+
 (deftest every-special-form-is-refused-as-a-native-method
   ;; HD-EMIT-PROTOCOLS-NITS-2 (c, d): "." kebabs to "-" before the check, so
   ;; it is no longer in the set; every other special form is refused.

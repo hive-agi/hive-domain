@@ -17,8 +17,6 @@
   "src/hive_domain/certificate.clj::ranks" {:nesting-depth 9}
   "src/hive_domain/certificate.clj::set-failure" {:body-loc 53, :cyclomatic 23, :nesting-depth 7}
   "src/hive_domain/certificate.clj::spec-of" {:rebinding 1}
-  "src/hive_domain/compat.cljc::check-compatibility" {:body-loc 49}
-  "src/hive_domain/compat.cljc::checked" {:cyclomatic 10}
   "src/hive_domain/core/bounds.cljc::type-at" {:cyclomatic 11}
   "src/hive_domain/core/type.cljc::part-problem" {:arity 5}
   "src/hive_domain/emit/protocols.clj::promote-plan" {:rebinding 1}
@@ -38,8 +36,6 @@
   "src/hive_domain/flow.cljc::written-level" {:arity 5}
   "src/hive_domain/lower/inductive.cljc::invariant-obligations" {:arity 6}
   "src/hive_domain/lower/inductive.cljc::step-claim" {:arity 6}
-  "src/hive_domain/machine.clj::emit-layer" {:arity 7}
-  "src/hive_domain/machine.clj::prepare" {:arity 5}
   "src/hive_domain/mutate.cljc::explore" {:body-loc 55, :cyclomatic 10}
   "src/hive_domain/proto/oneof.cljc::normalize" {:cyclomatic 11}
   "src/hive_domain/proto/refinement.clj::statement" {:cyclomatic 13}
@@ -48,7 +44,6 @@
   "src/hive_domain/proto/type.clj::record-field" {:arity 6}
   "src/hive_domain/proto/validate.clj::optional?" {:arity 6}
   "src/hive_domain/refine/lower.clj::domain-problems" {:arity 5}
-  "src/hive_domain/refine/lower.clj::prepare" {:cyclomatic 14}
   "src/hive_domain/refine/lower.clj::stamp-of" {:arity 5}
   "src/hive_domain/refine/lower.clj::stamps-for" {:arity 7}
   "src/hive_domain/stateful.cljc::machine" {:body-loc 58}

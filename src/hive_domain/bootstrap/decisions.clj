@@ -8,45 +8,39 @@
 (clojure.core/defn
  bundle-currency
  [hash-matches? present? schema-valid?]
- (let
+ (clojure.core/let
   [state-arg0
    {:hash-matches? hash-matches?,
     :present? present?,
     :schema-valid? schema-valid?}]
-  (let
+  (clojure.core/let
    [state-arg0
-    (cond
-     (not (:present? state-arg0))
-     (assoc state-arg0 :currency :missing)
-     (hive-domain.expr.collection/kleene-operands
-      :and
-      [(clojure.core/fn [] (:present? state-arg0))
-       (clojure.core/fn [] (not (:schema-valid? state-arg0)))])
-     (assoc state-arg0 :currency :stale)
-     (hive-domain.expr.collection/kleene-operands
-      :and
-      [(clojure.core/fn [] (:present? state-arg0))
-       (clojure.core/fn [] (:schema-valid? state-arg0))
-       (clojure.core/fn [] (not (:hash-matches? state-arg0)))])
-     (assoc state-arg0 :currency :stale)
-     (hive-domain.expr.collection/kleene-operands
-      :and
-      [(clojure.core/fn [] (:present? state-arg0))
-       (clojure.core/fn [] (:schema-valid? state-arg0))
-       (clojure.core/fn [] (:hash-matches? state-arg0))])
-     (assoc state-arg0 :currency :current))]
+    (clojure.core/cond
+     (clojure.core/not (:present? state-arg0))
+     (clojure.core/assoc state-arg0 :currency :missing)
+     (clojure.core/and
+      (:present? state-arg0)
+      (clojure.core/or
+       (clojure.core/not (:schema-valid? state-arg0))
+       (clojure.core/not (:hash-matches? state-arg0))))
+     (clojure.core/assoc state-arg0 :currency :stale)
+     (clojure.core/and
+      (:present? state-arg0)
+      (:schema-valid? state-arg0)
+      (:hash-matches? state-arg0))
+     (clojure.core/assoc state-arg0 :currency :current))]
    (:currency state-arg0))))
 
 (clojure.core/defn
  stamp-below?
  [reached required]
- (let
+ (clojure.core/let
   [state-arg0 {:reached reached, :required required}]
-  (let
+  (clojure.core/let
    [state-arg0
-    (cond
-     (< (:reached state-arg0) (:required state-arg0))
-     (assoc state-arg0 :below? true)
-     (>= (:reached state-arg0) (:required state-arg0))
-     (assoc state-arg0 :below? false))]
+    (clojure.core/cond
+     (clojure.core/< (:reached state-arg0) (:required state-arg0))
+     (clojure.core/assoc state-arg0 :below? true)
+     (clojure.core/>= (:reached state-arg0) (:required state-arg0))
+     (clojure.core/assoc state-arg0 :below? false))]
    (:below? state-arg0))))

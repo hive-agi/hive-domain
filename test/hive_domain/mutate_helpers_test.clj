@@ -41,6 +41,19 @@
    :pred boolean?
    :num-tests 200})
 
+(deftest every-reading-is-a-row-with-a-stable-id
+  (is (= [:left-domain :says-refuted :has-findings :says-ok :boolean]
+         (mapv :id @#'hive-domain.mutate/result-readings)))
+  (is (every? #(= #{:id :holds? :refuted?} (set (keys %)))
+              @#'hive-domain.mutate/result-readings)))
+
+(deftest the-most-specific-reading-wins
+  (is (true? (refuted? {:left-domain [:out] :refuted? false :ok? true})))
+  (is (false? (refuted? {:refuted? false :invariant-violations [:finding]})))
+  (is (true? (refuted? {:invariant-violations [:finding] :ok? true})))
+  (is (true? (refuted? {:ok? false})))
+  (is (false? (refuted? true))))
+
 (deftest an-unreadable-check-result-is-refused
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boolean or a check result"
                         (refuted? "ok"))))

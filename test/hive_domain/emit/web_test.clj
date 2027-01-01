@@ -144,10 +144,18 @@
        (toy (fn [_] (port/refuse! :toy/core :toy/gate-refused {:step :replay}))) :counter/m options
        ;; the options are looked at before the machine
        {:reason :toy/no-module :emitter :toy/core} accepting :counter/nope {}
-       {:reason :web/no-directory} accepting :counter/m (assoc options :dir nil)
+       {:reason :web/no-directory :emitter :toy/core :machine :counter/m}
+       accepting :counter/m (assoc options :dir nil)
        {:reason :web/unknown-machine} accepting :counter/nope options
        {:reason :toy/export-not-exhaustive :emitter :toy/core :machine :counter/m :cases 3}
        accepting :counter/m (assoc options :limit 1)))))
+
+(deftest a-refusal-before-the-language-is-asked-still-names-the-emitter
+  (let [answer (web/emit! :cljc (go-fixtures/counter) :counter/m
+                          {:namespace 'demo.counter :dir nil})]
+    (is (= {:status :unsupported :reason :web/no-directory :emitter :cljc/core
+            :machine :counter/m}
+           answer))))
 
 (deftest a-fault-in-an-emitter-is-not-a-refusal
   (are [fault] (thrown-with-msg? Exception (re-pattern "broken")

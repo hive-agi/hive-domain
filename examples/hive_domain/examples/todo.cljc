@@ -32,8 +32,9 @@
    Clearing all done todos is a sequence of remove-done steps here; an atomic
    clear needs `:if`.
 
-   Invariants, stated as one induction (initial state and every transition,
-   every invariant as a hypothesis):
+   Invariants, stated as one induction (initial state and every transition). A
+   step assumes all invariants first, and in the second round only those that are
+   left (see Measured):
 
      free-is-unallocated-<r>    slot r free  =>  next <= r
      unallocated-is-free-<r>    next <= r    =>  slot r free
@@ -78,8 +79,8 @@
                    `check` refuses the machine, naming add-3 with two live
 
    `check` also refuses :id-reuse and :resurrect, whose defective step leaves
-   the state type from a reachable state. It passes :over-limit, whose headroom
-   keeps the step inside the type.
+   the state type from a reachable state. The headroom of :over-limit keeps the
+   step inside the type; `check` names the state that breaks the limit.
 
    Measured (Ansatz 0.2.715, 2026-12-03): 28 of 4096 typed states satisfy the
    invariants, all reachable; TLC through recife finds the same 28. The 96 step
@@ -88,12 +89,14 @@
    done-le-live invariants, end with 'omega work budget exhausted' (27
    invariants as hypotheses), none refuted.
 
-   So NO invariant of this machine is `:proven` today. A step assumes all 27,
-   and what is assumed must itself be proven (`hive-domain.induction`):
-   `live-bounded` has all 16 obligations proven and is still `:open`, with
-   `:assumes-unproven` naming the invariants whose steps ran out of budget.
-   The step laws are plain laws and stay `:proven`. That the invariants hold is
-   established by exploration, not by proof."
+   A step assumes all 27, and what is assumed must itself be proven
+   (`hive-domain.induction`). So the steps of the other 7 invariants are proven
+   again from those 7 alone: 105 more obligations, all proven (Ansatz 0.2.748,
+   2026-12-28). `live-bounded` (the limit), `live-le-allocated`,
+   `next-in-range`, `free-is-unallocated-3` and `unallocated-is-free-<r>` are
+   `:proven`. The second round took 20 s of kernel time; the first, with the
+   plain laws, 584 s. That the 20 invariants left open hold is established by
+   exploration, not by proof."
   (:require [hive-domain.core :as domain]
             [hive-domain.expr :as expr]
             [hive-domain.lower.inductive :as inductive]

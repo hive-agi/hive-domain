@@ -15,15 +15,8 @@
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
 
 (def ^:private operators
-  "Domain operator -> TLA+ text.
-
-   `:quot` is `\\div`, which is EUCLIDEAN, while `hive-domain.expr` reads
-   `:quot` as `clojure.core/quot` and truncates toward zero. The two disagree
-   on a negative dividend (-7 \\div 2 is -4 in TLC, -3 in the evaluator), so a
-   law with one proves a different statement under TLA+ than it runs. `%` and
-   `mod` agree at both signs. `gen/division` draws a non-negative dividend;
-   the divergence is open."
-  {:+ "+" :- "-" :* "*" :quot "\\div" :mod "%" := "=" :not= "/="
+  "Domain operator -> TLA+ infix text. `:quot` has none: see `quotient`."
+  {:+ "+" :- "-" :* "*" :mod "%" := "=" :not= "/="
    :< "<" :<= "<=" :> ">" :>= ">="
    :and "/\\" :or "\\/"})
 
@@ -58,10 +51,9 @@
   (merge {:status :unsupported :reason reason} detail))
 
 (def ^:private loose-operators
-  "Operators whose TLA+ text binds more loosely than the operator it can be an
-   operand of, so it is parenthesized as an operand: `IF` runs to the end of
-   the expression, `\\in` and `=>` do not mix with `=` or `\\/` bare, and a
-   quantifier lowers to a `LET ... IN (\\A ...)`."
+  "Operators parenthesized in operand position. `IF` runs to the end of
+   the expression, and `\\in` and `=>` do not mix with `=` or `\\/` bare.
+   Quantifier lowerings already enclose their `\\A` or `\\E` in parentheses."
   #{:in :if :min :max :implies :every :some})
 
 (def ^:dynamic ^:private *binders*
@@ -69,11 +61,10 @@
    body is lowered. A `:var` reads it before refusing an unlowered variable."
   {})
 
-(def ^:dynamic ^:private *depth*
-  "How many quantifiers the expression being lowered stands inside: the
-   generated index variables are numbered by it, since TLA+ forbids a nested
-   quantifier from re-binding one name."
-  0)
+(def ^:dynamic ^:private *binder-counter*
+  "A fresh counter per expression. A collection source can be copied under
+   binders in the body; depth alone would let those binders reuse its names."
+  nil)
 
 (def ^:dynamic ^:private *state-sequences*
   "State fields declared to be vectors, never inferred from sampled values."
@@ -89,10 +80,24 @@
       (str "(" text ")")
       text)))
 
+(defn- tight-operand
+  "`arg` lowered as an operand of membership, a comparison or arithmetic.
+   `~` binds looser than all of them: `~(a) \\in S` is `~((a) \\in S)`."
+  [arg input]
+  (let [text (operand arg input)]
+    (if (and (string? text) (vector? arg) (= :not (first arg)))
+      (str "(" text ")")
+      text)))
+
 (defn- lower-args
   "Every argument of `args` lowered as an operand, in order."
   [args input]
   (mapv (fn [arg] (operand arg input)) args))
+
+(defn- lower-tight-args
+  "Every argument of `args` lowered as a tight operand, in order."
+  [args input]
+  (mapv (fn [arg] (tight-operand arg input)) args))
 
 (defn- bad
   "The first refusal among the lowered `parts`, or nil."
@@ -122,7 +127,7 @@
    number: TLA+ refuses a bare negative number beside a multiplicative
    operator, `a * -b`."
   [op text]
-  (if (and (contains? #{:* :quot :mod} op) (string? text)
+  (if (and (contains? #{:* :mod} op) (string? text)
            (str/starts-with? text "-"))
     (str "(" text ")")
     text))
@@ -131,7 +136,7 @@
   "`args` lowered and joined with the infix text of `op`, in parentheses; the
    first refusal among them otherwise."
   [op args input]
-  (let [parts (mapv (partial negated op) (lower-args args input))]
+  (let [parts (mapv (partial negated op) (lower-tight-args args input))]
     (if-let [failure (bad parts)]
       failure
       (str "(" (str/join (str " " (operators op) " ") parts) ")"))))
@@ -181,7 +186,7 @@
   "`[:min a b]` / `[:max a b]` as the `IF` that keeps the smaller / larger
    one, `compared` being `<` / `>`."
   [compared args input]
-  (let [parts (lower-args args input)]
+  (let [parts (lower-tight-args args input)]
     (if-let [failure (bad parts)]
       failure
       (str "IF " (first parts) " " compared " " (second parts)
@@ -221,14 +226,12 @@
    refusal, not a guess that the RHS is a TLA+ set."
   [[value members] input]
   (let [kind (membership-kind members input)
-        left (operand value input)
-        right (if (= :sequence kind)
-                (binding [*depth* (inc *depth*)] (operand members input))
-                (operand members input))]
+        left (tight-operand value input)
+        right (operand members input)]
     (or (bad [left right])
         (case kind
           :set (str left " \\in " right)
-          :sequence (let [i (tla-bound-name "q" (inc *depth*))]
+          :sequence (let [i (tla-bound-name)]
                       (str left " \\in { (" right ")[" i "] : " i " \\in DOMAIN (" right ") }"))
           (refuse :unsupported-membership-source {:operator :in :source members})))))
 
@@ -258,7 +261,7 @@
    `operand` parenthesizes the loose operators: a negative literal reads
    `(-(-5))`, never `--5`."
   [[arg] input]
-  (let [part (operand arg input)]
+  (let [part (tight-operand arg input)]
     (if (map? part)
       part
       (str "(-" (if (str/starts-with? part "-") (str "(" part ")") part) ")"))))
@@ -272,39 +275,53 @@
     (join :- args input)))
 
 (defn- length-of
-  "`[:count c]` as `Len(c)`. TLA+ `Len` is defined on sequences only, so a
-   non-sequential value is a TLC evaluation error, as `evaluate` faults
-   `:not-a-collection`."
+  "`[:count c]` as `Len(c)` only when `c` is known to be a sequence.
+   TLC also accepts strings in `Len`, unlike the evaluator's `:count`."
   [[collection] input]
   (let [part (operand collection input)]
-    (if (map? part) part (str "Len(" part ")"))))
+    (cond
+      (map? part) part
+      (= :sequence (membership-kind collection input)) (str "Len(" part ")")
+      :else (refuse :unsupported-count-source {:operator :count :source collection}))))
 
 (defn- element-at
   "`[:nth c i]` as `(c)[(i) + 1]`: TLA+ sequences are indexed from 1, and an
    index out of `DOMAIN` is a TLC evaluation error, as `evaluate` faults
    `:index-out-of-range`."
   [[collection index] input]
-  (let [parts (lower-args [collection index] input)]
+  (let [parts (lower-tight-args [collection index] input)]
     (if-let [failure (bad parts)]
       failure
       (str "(" (first parts) ")[" (second parts) " + 1]"))))
 
-(defn- tla-bound-name [prefix depth]
-  (str "expr_" prefix depth))
+(defn- tla-bound-name []
+  (str "expr_q" (vswap! *binder-counter* inc)))
+
+(defn- quotient
+  "`[:quot a b]` truncated toward zero, as `hive-domain.expr` reads it:
+   `\\div` rounds down, so it divides the absolute values and the sign is set
+   after. Each operand is bound once."
+  [args input]
+  (let [parts (lower-args args input)]
+    (or (bad parts)
+        (let [[a b] parts
+              x (tla-bound-name) y (tla-bound-name) q (tla-bound-name)
+              size (fn [n] (str "(IF " n " < 0 THEN -" n " ELSE " n ")"))]
+          (str "(LET " x " == (" a ") " y " == (" b ") "
+               q " == " (size x) " \\div " (size y)
+               " IN IF (" x " < 0) = (" y " < 0) THEN " q " ELSE -" q ")")))))
 
 (defn- binder-body
-  "Lower the quantifier `body` one quantifier deeper than `*depth*`, with the
-   binder keyword `name` mapped to the TLA+ text `text`."
+  "Lower a quantifier body with its binder keyword mapped to TLA+ text."
   [name text body input]
-  (binding [*binders* (assoc *binders* name text)
-            *depth* (inc *depth*)]
+  (binding [*binders* (assoc *binders* name text)]
     (expression* body input)))
 
 (defn- tla-collection-quantifier
   "Quantify over sequence indices, not the set of distinct values."
   [quant parsed body input]
-  (let [source (operand (:collection parsed) input)
-        index (tla-bound-name "q" (inc *depth*))]
+  (let [index (tla-bound-name)
+        source (operand (:collection parsed) input)]
     (if (map? source)
       source
       (let [part (binder-body (:name parsed) (str "(" source ")[" index "]") body input)]
@@ -315,11 +332,11 @@
   "The TLA+ text of a range quantifier:
    `(\\A i \\in (lo)..((hi) - 1) : (body with k read as i))`."
   [quant parsed body input]
-  (let [parts (lower-args [(:lo parsed) (:hi parsed)] input)]
+  (let [index (tla-bound-name)
+        parts (lower-args [(:lo parsed) (:hi parsed)] input)]
     (if-let [failure (bad parts)]
       failure
-      (let [index (tla-bound-name "q" (inc *depth*))
-            part (binder-body (:name parsed) index body input)]
+      (let [part (binder-body (:name parsed) index body input)]
         (if (map? part)
           part
           (str "(" quant " " index " \\in (" (first parts) ")..((" (second parts)
@@ -328,9 +345,9 @@
 (defn- tla-quantifier
   "Lower every `:every` as `\\A` and every `:some` as `\\E`, over the
    collection or the range the binder names (see the two lowerings above).
-   The bound name is generated (`q<n>`), so no binder is shadowed and a user
-   binder never names a state identifier. A binder named `:state` or
-   `:input` is refused `:binder-shadows-a-root`: those name the TLA+ roots."
+   Generated binders use the reserved `expr_q<n>` names. A binder named
+   `:state` or `:input` is refused `:binder-shadows-a-root`: those name
+   the TLA+ roots."
   [op]
   (let [quant (if (= :every op) "\\A" "\\E")]
     (fn [[binder-vector body] input]
@@ -377,11 +394,12 @@
     :* (at-least :* 2 (infix :*))
     :count (exactly :count 1 length-of)
     :nth (exactly :nth 2 element-at)
+    :quot (exactly :quot 2 quotient)
     :every (exactly :every 2 (tla-quantifier :every))
     :some (exactly :some 2 (tla-quantifier :some))}
    (into {}
          (map (fn [op] [op (exactly op 2 (infix op))]))
-         [:= :not= :< :<= :> :>= :quot :mod])))
+         [:= :not= :< :<= :> :>= :mod])))
 
 (defn- expression* [form input]
   (if-not (vector? form)
@@ -398,7 +416,8 @@
    Nil has no representation in this lowering."
   ([form input] (expression form input nil))
   ([form input {:keys [state-sequences]}]
-   (binding [*state-sequences* (or state-sequences #{})]
+   (binding [*state-sequences* (or state-sequences #{})
+             *binder-counter* (volatile! 0)]
      (expression* form (or input {})))))
 
 (def enumeration-limit

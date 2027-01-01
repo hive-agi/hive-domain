@@ -215,12 +215,19 @@
    [:hive-domain.emit.protocols/namespace-form-name namespace-forms "is a namespace form"]
    [:hive-domain.emit.protocols/class-name #(port/class-name? (symbol %)) "names a java.lang class"]])
 
+(def ^:private proto-identifier
+  "What the name of a service or an RPC looks like in a proto file."
+  #"[A-Za-z_][A-Za-z0-9_]*")
+
 (defn- check-name!
-  "Refuse, typed, a `kind` (:service or :method) symbol text no emitted def can
-   carry: blank, a literal, a special form, a namespace form or a default-import
-   class name."
+  "Refuse, typed, a `kind` (:service or :method) whose symbol `text` no emitted
+   def can carry (blank, a literal, a special form, a namespace form or a
+   default-import class name), or whose own name is no proto identifier."
   [kind service method text]
-  (when-let [[error _ description] (some #(when ((second %) text) %) name-rules)]
+  (when-let [[error _ description]
+             (or (some #(when ((second %) text) %) name-rules)
+                 (when-not (re-matches proto-identifier (str (or method service)))
+                   [:hive-domain.emit.protocols/invalid-name nil "has a name no proto file can hold"]))]
     (refuse! (str (str/capitalize (name kind)) " symbol " (pr-str text)
                   " of service " service " " description)
              {:error error

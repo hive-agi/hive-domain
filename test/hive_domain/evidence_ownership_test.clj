@@ -80,6 +80,16 @@
   (is (= :unsupported (evidence/run-verdict bundle)))
   (refused! run bundle))
 
+(deftest an-open-row-that-names-the-certificate-of-another-law-is-refused
+  ;; Its status claims nothing, so only the reference itself can tell.
+  (let [{:keys [bundle yes no]} (case-of "ownopen" @#'joint/oracle)
+        named (assoc-in bundle [:laws no :certificate] yes)]
+    (is (= [] (evidence/audit bundle)))
+    (is (= :unproven (get-in named [:laws no :status])))
+    (is (= [{:path [:laws no] :claimed :unproven :supported :unproven}]
+           (evidence/audit named)))
+    (is (= :unsupported (evidence/run-verdict named)))))
+
 ;; --- the id of an obligation ---------------------------------------------------
 
 (defn- outcome
@@ -285,7 +295,7 @@
       (is (= [] (evidence/audit (update-in bundle [:machines machine :invariants :own/floor]
                                            dissoc :kind)))))))
 
-;; --- the review of PR 200 (20261227135626-33eed581), tests 1 to 4 -----------------
+;; --- an independent review, tests 1 to 4 -----------------
 
 (defn- twin-spec
   "The counter with a second machine `twin` of its own id and the same

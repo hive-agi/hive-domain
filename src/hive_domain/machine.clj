@@ -168,13 +168,16 @@
   [declaration]
   (spec-digest (declaration-spec declaration)))
 
-(defn- stamped-entries [ids entries]
+(defn- stamped-entries [ids entries unknown]
   (into (sorted-map)
         (map (fn [id]
-               [id (if-let [entry (get entries id)]
-                     (select-keys entry [:status :kind :certificate :obligations :model-checked :tested :reason
-                                         :assumes-unproven])
-                     {:status :unproven})]))
+               [id (cond-> (if-let [entry (get entries id)]
+                             (select-keys entry [:status :kind :certificate :obligations
+                                                 :model-checked :tested :reason :assumes-unproven
+                                                 :assumes-fairness])
+                             {:status :unproven})
+                     (or (keyword? unknown) (contains? unknown id))
+                     (assoc :unknown-premise (get unknown id {:reason :not-judged})))]))
         ids))
 
 (defn- mutant-mark
@@ -214,18 +217,18 @@
                         (empty? (evidence/declaration-mismatches spec bundle))) :current
                    :else :stale)
         current (when (= :current currency) bundle)
+        stamped #(stamped-entries %1 %2 (when current (get current :unknown-premises :not-judged)))
         base {:hive.proof/currency currency :declaration-hash hash
               :lowering/version version/lowering}]
     (if machine
       (let [{:keys [invariants liveness]} (get-in spec [:machines machine])
             entries (get-in current [:machines machine])
             mutants (mutant-mark (get-in current [:mutants machine]))]
-        (cond-> (assoc base
-                       :invariants (stamped-entries invariants (:invariants entries))
-                       :liveness (stamped-entries liveness (:liveness entries)))
+        (cond-> (assoc base :invariants (stamped invariants (:invariants entries))
+                            :liveness (stamped liveness (:liveness entries)))
           mutants (assoc :mutants mutants)))
       (let [law (get-in spec [:operations operation :methods 0 :law])]
-        (assoc base :laws (stamped-entries [law] (:laws current)))))))
+        (assoc base :laws (stamped [law] (:laws current)))))))
 
 (defn- read-bundle [path reader]
   (when path
@@ -363,7 +366,9 @@
    stamp of digest `digest`, for exactly the layer vars named `layers` in
    that namespace. Every older entry loses those layers (and is dropped when
    none is left): one live entry per layer var, so a reference left from a
-   redefinition no longer reads. The code a stamping layer macro
+   redefinition no longer reads. An entry that keeps some of its layers is
+   marked `:evicted?`: its machine lost a method and no longer works, so the
+   layers it keeps read `:missing`. The code a stamping layer macro
    emits calls this through its var when the namespace loads, whether from
    source or from AOT class files, so a deployed application reads what its
    build established. Trust level: code that reaches this private var can
@@ -373,24 +378,45 @@
    a caller set on forging."
   [held digest layers]
   (let [qualify #(str (ns-name *ns*) "/" %)
-        layers (into #{} (map qualify) layers)]
+        layers (into #{} (map qualify) layers)
+        evict (fn [[k entry]]
+                (let [left (reduce disj (:layers entry) layers)]
+                  (cond
+                    (empty? left) nil
+                    (= left (:layers entry)) [k entry]
+                    :else [k (assoc entry :layers left :evicted? true)])))]
     (swap! established
            (fn [entries]
-             (assoc (into {} (keep (fn [[k entry]]
-                                     (let [left (reduce disj (:layers entry) layers)]
-                                       (when (seq left) [k (assoc entry :layers left)]))))
-                          entries)
+             (assoc (into {} (keep evict) entries)
                     (qualify held) {:digest digest :layers layers})))
     nil))
 
+(defn- interned-beside
+  "The var interned as `sym` in the namespace of `v`; nil when there is none, or
+   when `v` is not a var of a namespace."
+  [v sym]
+  (when-let [home (when (var? v) (.ns ^clojure.lang.Var v))]
+    (.findInternedVar ^clojure.lang.Namespace home sym)))
+
+(defn- live-entry
+  "The established entry of the held var named `held` beside `v`, with what that
+   var holds as `:stamp`. Nil when another machine evicted the entry, or when
+   `v` is no longer the var its own name stands for."
+  [v held]
+  (let [held-var (when (string? held) (interned-beside v (symbol held)))
+        entry (when held-var (get @established (str (symbol held-var))))]
+    (when (and entry
+               (not (:evicted? entry))
+               (identical? v (interned-beside v (.sym ^clojure.lang.Var v))))
+      (assoc entry :stamp @held-var))))
+
 (defn- held-stamp
-  "The stamp the reference on var `v` names, or nil. The reference must name
-   the held var an expansion established for `v` itself, in `v`'s namespace,
-   and that var must still hold the stamp of the digest established."
-  [^clojure.lang.Var v {:keys [hive.proof/held hive.proof/digest]}]
-  (let [held-var (when (string? held) (ns-resolve (.ns v) (symbol held)))
-        {:keys [layers] :as entry} (when (var? held-var) (get @established (str (symbol held-var))))
-        stamp (when entry @held-var)]
+  "The stamp the reference on `v` names, or nil. The reference must name the
+   held var an expansion established for `v` itself, in `v`'s namespace, whose
+   entry is still live (`live-entry`), and that var must still hold the stamp
+   of the digest established. A value that is not a var has none."
+  [v {:keys [hive.proof/held hive.proof/digest]}]
+  (let [{:keys [layers stamp] :as entry} (live-entry v held)]
     (when (and entry
                (contains? layers (str (symbol v)))
                (= digest (:digest entry))
@@ -519,10 +545,11 @@
     {:spec spec :plan (build-plan target named declaration spec)}))
 
 (defn- prepare
-  "Validate `declaration` once and compute what a layer emits from: its
-   `:plan` and, when `stamp?`, its evidence `:stamp`. The order of the
-   checks decides which error a bad declaration reports."
-  [target sym declaration options stamp?]
+  "Validate the declaration of `call` (`{:target :sym :declaration :options}`)
+   once and compute what a layer emits from: its `:plan` and, when `stamp?`,
+   its evidence `:stamp`. The order of the checks decides which error a bad
+   declaration reports."
+  [{:keys [target sym declaration options]} stamp?]
   (checked-kind! target sym declaration)
   (checked-options! declaration sym options)
   (let [{:keys [spec plan]} (checked-plan target sym declaration)]
@@ -557,15 +584,15 @@
     prepared))
 
 (defn- emit-layer
-  "Form of one layer macro: `emit` applied to the plan and stamp. A layer
-   expanded by `defmachine` or `defproven` receives the ticket of the bundle
-   they computed once and redeems it; one expanded alone has none and prepares
-   its own, reading the evidence only when `stamp?`."
-  [target sym declaration options ticket stamp? emit]
-  (let [call {:target target :sym sym :declaration declaration :options options}
-        {:keys [plan stamp]} (if (some? ticket)
+  "Form of one layer macro: `emit` applied to the plan and stamp of `call`
+   (`{:target :sym :declaration :options}`). A layer expanded by `defmachine`
+   or `defproven` receives the ticket of the bundle they computed once and
+   redeems it; one expanded alone has none and prepares its own, reading the
+   evidence only when `stamp?`."
+  [call {:keys [ticket stamp? emit]}]
+  (let [{:keys [plan stamp]} (if (some? ticket)
                                (redeem call stamp? ticket)
-                               (prepare target sym declaration options stamp?))]
+                               (prepare call stamp?))]
     (emit plan stamp)))
 
 (defn- warn-or-throw!
@@ -583,10 +610,11 @@
     stamp))
 
 (defn- current-prepared!
-  "Validate the whole declaration and read its evidence once, then warn about
-   (or refuse) evidence that is not current. Returns the prepared bundle."
-  [target sym declaration options]
-  (let [prepared (prepare target sym declaration options true)]
+  "Validate the whole declaration of `call` and read its evidence once, then
+   warn about (or refuse) evidence that is not current. Returns the prepared
+   bundle."
+  [{:keys [sym declaration options] :as call}]
+  (let [prepared (prepare call true)]
     (warn-or-throw! sym declaration options (:stamp prepared))
     prepared))
 
@@ -678,8 +706,9 @@
    of that one prepared plan and stamp, so no layer computes either again and
    no other declaration can use them."
   [sym declaration options]
-  (let [prepared (current-prepared! :machine sym declaration options)
-        ticket (issue {:target :machine :sym sym :declaration declaration :options options} prepared)]
+  (let [call {:target :machine :sym sym :declaration declaration :options options}
+        prepared (current-prepared! call)
+        ticket (issue call prepared)]
     `(do
        (machine-protocol ~sym ~declaration ~options ~ticket)
        (machine-transitions ~sym ~declaration ~ticket)
@@ -692,8 +721,9 @@
 (defn- function-layers
   "As `machine-layers`, for the layers of `defproven`."
   [sym declaration options]
-  (let [prepared (current-prepared! :operation sym declaration options)
-        ticket (issue {:target :operation :sym sym :declaration declaration :options options} prepared)]
+  (let [call {:target :operation :sym sym :declaration declaration :options options}
+        prepared (current-prepared! call)
+        ticket (issue call prepared)]
     `(do
        (proven-fn ~sym ~declaration ~options ~ticket)
        (proven-schema ~sym ~declaration ~ticket)
@@ -711,7 +741,8 @@
   ([sym declaration] `(machine-protocol ~sym ~declaration nil))
   ([sym declaration options] `(machine-protocol ~sym ~declaration ~options nil))
   ([sym declaration options prepared]
-   (emit-layer :machine sym declaration options prepared true protocol-form)))
+   (emit-layer {:target :machine :sym sym :declaration declaration :options options}
+               {:ticket prepared :stamp? true :emit protocol-form})))
 
 (defmacro machine-transitions
   "Emit the private table of the machine's resolved transitions, which
@@ -721,7 +752,8 @@
    record's table. `prepared` is the plan `defmachine` already computed."
   ([sym declaration] `(machine-transitions ~sym ~declaration nil))
   ([sym declaration prepared]
-   (emit-layer :machine sym declaration nil prepared false (fn [plan _] (transitions-form plan)))))
+   (emit-layer {:target :machine :sym sym :declaration declaration :options nil}
+               {:ticket prepared :stamp? false :emit (fn [plan _] (transitions-form plan))})))
 
 (defmacro machine-record
   "Emit the `<Name>` record with a `state` field. Each protocol method calls
@@ -729,7 +761,8 @@
    `prepared` is the plan `defmachine` already computed."
   ([sym declaration] `(machine-record ~sym ~declaration nil))
   ([sym declaration prepared]
-   (emit-layer :machine sym declaration nil prepared false (fn [plan _] (record-form plan)))))
+   (emit-layer {:target :machine :sym sym :declaration declaration :options nil}
+               {:ticket prepared :stamp? false :emit (fn [plan _] (record-form plan))})))
 
 (defmacro machine-initial
   "Emit `initial-<Name>`, a no-argument constructor of the record at the
@@ -741,7 +774,8 @@
   ([sym declaration] `(machine-initial ~sym ~declaration nil))
   ([sym declaration options] `(machine-initial ~sym ~declaration ~options nil))
   ([sym declaration options prepared]
-   (emit-layer :machine sym declaration options prepared true initial-form)))
+   (emit-layer {:target :machine :sym sym :declaration declaration :options options}
+               {:ticket prepared :stamp? true :emit initial-form})))
 
 (defmacro machine-schemas
   "Emit the Malli function schemas of every protocol method, both record
@@ -749,8 +783,8 @@
    `prepared` is the plan `defmachine` already computed."
   ([sym declaration] `(machine-schemas ~sym ~declaration nil))
   ([sym declaration prepared]
-   (emit-layer :machine sym declaration nil prepared false
-               (fn [plan _] `(do ~@(schema-forms plan))))))
+   (emit-layer {:target :machine :sym sym :declaration declaration :options nil}
+               {:ticket prepared :stamp? false :emit (fn [plan _] `(do ~@(schema-forms plan)))})))
 
 (defmacro machine-stamps
   "Emit the one private var `<Name>__proof__<sha>` that holds the machine's
@@ -763,8 +797,8 @@
   ([sym declaration] `(machine-stamps ~sym ~declaration nil))
   ([sym declaration options] `(machine-stamps ~sym ~declaration ~options nil))
   ([sym declaration options prepared]
-   (emit-layer :machine sym declaration options prepared true
-               (fn [plan stamp] `(do ~@(stamp-forms plan stamp))))))
+   (emit-layer {:target :machine :sym sym :declaration declaration :options options}
+               {:ticket prepared :stamp? true :emit (fn [plan stamp] `(do ~@(stamp-forms plan stamp)))})))
 
 (defmacro defmachine
   "Emit `<Name>Transitions`, a record with a `state` field, `initial-<Name>`,
@@ -789,7 +823,8 @@
   ([sym declaration] `(proven-fn ~sym ~declaration nil))
   ([sym declaration options] `(proven-fn ~sym ~declaration ~options nil))
   ([sym declaration options prepared]
-   (emit-layer :operation sym declaration options prepared true function-form)))
+   (emit-layer {:target :operation :sym sym :declaration declaration :options options}
+               {:ticket prepared :stamp? true :emit function-form})))
 
 (defmacro proven-schema
   "Emit the Malli function schema of a `{:domain :operation :expr}` declaration
@@ -797,8 +832,8 @@
    `defproven` already computed."
   ([sym declaration] `(proven-schema ~sym ~declaration nil))
   ([sym declaration prepared]
-   (emit-layer :operation sym declaration nil prepared false
-               (fn [plan _] (function-schema-form plan)))))
+   (emit-layer {:target :operation :sym sym :declaration declaration :options nil}
+               {:ticket prepared :stamp? false :emit (fn [plan _] (function-schema-form plan))})))
 
 (defmacro defproven
   "Emit a pure function and Malli contract from `{:domain <literal DomainSpec>

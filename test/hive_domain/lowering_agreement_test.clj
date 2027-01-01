@@ -43,9 +43,9 @@
    :*       {:evaluator true :tla true :ansatz :term
              :notes "Ansatz refuses a product of two terms that each read a path (nonlinear)"}
    :quot    {:evaluator true :tla :binary :ansatz :refused
-             :notes "DIVERGENCE: the evaluator truncates toward zero as clojure.core/quot and raises at a zero divisor, while TLA+ `\\div` is Euclidean, so the two differ on a negative dividend (-7/2 is -3 here, -4 under TLC) and gen/division draws only a non-negative dividend; TLA+ exactly two arguments; Ansatz refuses every application by name, :division-not-in-the-kernel"}
+             :notes "truncates toward zero as clojure.core/quot at every sign: TLA+ divides the absolute values with `\\div` and sets the sign; a zero divisor raises here and is an evaluation error of TLC; TLA+ exactly two arguments; Ansatz refuses every application by name, :division-not-in-the-kernel"}
    :mod     {:evaluator true :tla :binary :ansatz :refused
-             :notes "as :quot except for the divergence: `%` is Euclidean too and agrees at both signs, so only :quot disagrees; still refused by the Ansatz lowering"}
+             :notes "the floor modulus; `%` agrees at both signs of the dividend, and TLC has no value for a divisor that is not positive; refused by the Ansatz lowering as :quot"}
    :min     {:evaluator true :tla :binary :ansatz :case-split
              :notes "evaluator any number of arguments; TLA+ exactly two; Ansatz: [:if [:<= a b] a b], folded from the left, then split into cases (hive-domain.lower.cases)"}
    :max     {:evaluator true :tla :binary :ansatz :case-split
@@ -69,11 +69,11 @@
    :in      {:evaluator true :tla true :ansatz :prop
              :notes "Ansatz: an encoded path against a literal SET of its members, or an integer term against a literal set of integers (a disjunction of equalities), or two literals decided statically; a non-set collection is :membership-outside-a-literal-set"}
    :count   {:evaluator true :tla true :ansatz :unroll
-             :notes "evaluator: length of a sequential value, fault :not-a-collection otherwise; TLA+: Len(c); Ansatz: unrolled to a numeral when c is a [:literal v] sequential, else refused by name :collection-not-in-the-kernel"}
+             :notes "evaluator: length of a sequential value, fault :not-a-collection otherwise; TLA+: Len(c) when c is known to be a sequence, else :unsupported-count-source; Ansatz: unrolled to a numeral when c is a [:literal v] sequential, else refused by name :collection-not-in-the-kernel"}
    :nth     {:evaluator true :tla :binary :ansatz :unroll
              :notes "evaluator: 0-based element, fault :index-out-of-range / :non-integer-index / :not-a-collection; TLA+: (c)[(i) + 1], an out-of-range index a TLC evaluation error; Ansatz: unrolled when collection and index are literal (an out-of-range literal is :index-out-of-range), else :collection-not-in-the-kernel / :index-not-static"}
    :every   {:evaluator true :tla :binary :ansatz :unroll
-             :notes "bounded quantifier over a collection [x c] or a range [k lo hi]; evaluator: Kleene over instances, empty is true; TLA+: \\A over DOMAIN or lo..hi-1 with a generated index and LET binder, a binder named :state/:input refused :binder-shadows-a-root; Ansatz: the :and of its instances when static, else :collection-not-in-the-kernel / :range-not-static / :unroll-limit / :malformed-binder"}
+             :notes "bounded quantifier over a collection [x c] or a range [k lo hi]; evaluator: Kleene over instances, empty is true; TLA+: \\A over DOMAIN or lo..hi-1 with a generated index expr_q<n>, a binder named :state/:input refused :binder-shadows-a-root; Ansatz: the :and of its instances when static, else :collection-not-in-the-kernel / :range-not-static / :unroll-limit / :malformed-binder"}
    :some    {:evaluator true :tla :binary :ansatz :unroll
              :notes "as :every with \\E and the :or of the instances; the empty collection or range is false"}})
 

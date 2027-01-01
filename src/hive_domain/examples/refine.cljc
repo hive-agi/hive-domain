@@ -8,7 +8,10 @@
             [hive-domain.expr :as expr]
             [hive-domain.lower.bounds :as bounds]
             [hive-domain.schema :as hs]
-            [malli.core :as m]))
+            [malli.core :as m]
+            [hive-domain.old-name :as old-name]
+            [hive-domain.refine.theorem-names :as theorem-names]
+            [hive-domain.refine.inside :as inside]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -64,7 +67,7 @@
 
 (def Contract
   "What a `[:call op args]` may assume of `op`. `:post` names the value of a
-   frame variable `x` before the call as `[:var :old/x]`; `:effect` is a
+   frame variable `x` before the call as `[:var (old-var x)]`; `:effect` is a
    simultaneous assignment over the parameters and the state, read only by
    the interpreter `run`. `:post` may name the op's own result as
    `:refine/ret`, but only for a `[:call op args :into x]`, which substitutes
@@ -336,20 +339,22 @@
         (into (sub rules ctx (conjunction inside [:= variant v0]) body
                    [:< variant v0] path :dec)))))
 
-(defn old-var
-  "The name a contract's postcondition uses for the value of `x` before the call."
-  [x]
-  (keyword "old" (name x)))
+(def old-var
+  "The name a contract's postcondition uses for the value of `x` before the
+   call: `:old/x` for `:x`, `:old.order/count` for `:order/count`. Two
+   variables never share one (`hive-domain.old-name`)."
+  old-name/old-name)
 
 (def reserved-namespaces
-  "Variable namespaces that belong to the rules: `old` for values before a
-   call, `refine` for variant snapshots. A user variable in either is refused."
+  "Variable namespaces that belong to the rules: `old`, and every namespace
+   that starts with `old.`, for values before a call, `refine` for variant
+   snapshots. A user variable in one is refused (`reserved?`)."
   #{"old" "refine"})
 
 (defn reserved?
   "True when `x` is a name the rules reserve for themselves."
   [x]
-  (contains? reserved-namespaces (namespace x)))
+  (or (old-name/old? x) (contains? reserved-namespaces (namespace x))))
 
 (defn- reserved-in
   "The reserved variables `exprs` read."
@@ -357,9 +362,9 @@
   (set (filter reserved? (mapcat expr/variables-in exprs))))
 
 (defn- contract-reserved
-  "Reserved names a contract may not use: any, except `:old/x` in its
-   postcondition for `x` in its own frame, and the op's own result
-   `:refine/ret` in its postcondition."
+  "Reserved names a contract may not use: any, except the old name (`old-var`)
+   of a variable of its own frame in its postcondition, and the op's own result
+   `:refine/ret` there."
   [{:keys [params pre post frame effect] :as contract}]
   (let [olds (conj (set (map old-var frame)) ret-var)]
     (into (reserved-in (concat [pre] (map v (concat frame (keys effect))) (vals effect)
@@ -367,11 +372,11 @@
           (concat (filter reserved? params) (remove olds (reserved-in [post]))))))
 
 (defn- contract-state
-  "State variables a contract names: its frame and every `x` its pre or post
-   reads as `:old/x`."
+  "State variables a contract names: its frame and every variable whose old
+   name its pre or post reads."
   [{:keys [pre post frame]}]
   (into (set frame)
-        (keep #(when (= "old" (namespace %)) (keyword (name %))))
+        (comp (filter old-name/old?) (map old-name/base-name))
         (concat (expr/variables-in pre) (expr/variables-in post))))
 
 (defn- shadowed-params
@@ -411,18 +416,6 @@
       ;; run binds x to :result: a post naming ret is no result to run.
       (empty? (result-binding contract)) [:op-has-no-result {:op op}])))
 
-(defn- old-name-collision
-  "`old-var` drops the namespace, so `:x` and `:a/x` both become `:old/x`. The
-   call renames every variable it writes (the op's frame and the `:into`
-   target) to its old name; two written variables that share one would collapse
-   into one, and P on the old state would say something else. Refused, naming
-   the variables that share an old name."
-  [op contract target]
-  (let [writes (cond-> (set (:frame contract)) target (conj target))
-        clashing (set (mapcat val (filter #(< 1 (count (val %))) (group-by old-var writes))))]
-    (when (seq clashing)
-      [:old-name-collision {:op op :vars clashing}])))
-
 (defn- call-refusal
   "Why `[:call op args]` or `[:call op args :into x]` cannot be stated, as
    `[reason details]`, or nil."
@@ -437,8 +430,7 @@
           (seq reserved) [:reserved-name {:op op :vars reserved}]
           (seq shadowed) [:param-shadows-state {:op op :params shadowed}]
           (seq missing) [:missing-arguments {:op op :params (vec missing)}]
-          :else (or (into-refusal op contract into)
-                    (old-name-collision op contract into)))))))
+          :else (into-refusal op contract into))))))
 
 (defn call-rule
   "{P} op(args) {Q} when P implies pre(op)[args], and P on the old state with
@@ -610,56 +602,17 @@
 
 ;; ------------------------------------------------------------ obligations
 
-(defn- base-var
-  "The program variable an auxiliary name stands for: `:old/x` is `x`."
-  [x]
-  (if (= "old" (namespace x)) (keyword (name x)) x))
-
 (defn- binder-type
-  "Type of `x`: a program variable's declared type, `:old/x` that of `x`, a
-   variant snapshot `:int` (unbounded)."
+  "Type of `x`: a program variable's declared type, an old name that of its
+   variable, a variant snapshot `:int` (unbounded)."
   [vars x]
-  (if (= "refine" (namespace x)) :int (get vars (base-var x))))
+  (if (= "refine" (namespace x)) :int (get vars (old-name/base-name x))))
 
 (defn- refused-obligation
   [{:keys [id rule path]} refusal]
   {:law id :kind :refinement :rule rule :path path
    :status :unsupported :reason (:reason refusal) :refusal refusal
    :binders {} :bounds {} :operators #{}})
-
-(defn- canonical
-  "`x` with every map and set sorted by printed form, so equal data prints
-   equal."
-  [x]
-  (let [by-print #(compare (pr-str %1) (pr-str %2))]
-    (cond (map? x) (into (sorted-map-by by-print) (map (fn [[k v]] [k (canonical v)])) x)
-          (set? x) (into (sorted-set-by by-print) (map canonical) x)
-          (sequential? x) (mapv canonical x)
-          :else x)))
-
-(defn- decision-prefix
-  "`refine_<12 hex>`: the head of the SHA-256 of the canonical printed form of
-   `triple` together with the `domain` it is stated over (types, vars,
-   contracts, rules). Two decisions that differ in any of them name their
-   side conditions differently, so one kernel theorem name never stands for
-   two statements. nil on ClojureScript, which proves nothing."
-  [domain triple]
-  #?(:clj (let [text (pr-str (canonical {:triple triple
-                                          :domain (select-keys domain [:types :vars
-                                                                       :contracts :rules])}))
-                digest (.digest (java.security.MessageDigest/getInstance "SHA-256")
-                                (.getBytes ^String text "UTF-8"))]
-            (str "refine_" (subs (apply str (map #(format "%02x" (bit-and % 0xff)) digest))
-                                 0 12)))
-     :cljs nil))
-
-(defn- theorem-name
-  "The kernel theorem name of side condition `id` under `prefix`:
-   `refine_<hash>_s_1_assign` for `:refine/s.1.assign`; nil without a
-   prefix."
-  [prefix id]
-  (when prefix
-    (symbol (str prefix "_" (str/replace (name id) #"[^A-Za-z0-9]" "_")))))
 
 (defn- stated-obligation
   [{:keys [types vars]} {:keys [id rule path expression]}]
@@ -720,22 +673,35 @@
     {:id (op-condition-id op) :rule :contract :path [:op op]
      :expression [:implies pre (subst post (merge olds effect (result-binding contract)))]}))
 
+(defn- write-conditions
+  "One condition `:refine/s.<path>.inside` (rule `:inside`) per statement that
+   writes a value the types of `opts` do not already keep inside the type of its
+   variable (`hive-domain.refine.inside`); none without `:types` and `:vars`."
+  [triple {:keys [types vars] :as opts}]
+  (when (and types vars (empty? (reserved-names triple)))
+    (map (fn [{:keys [path] :as row}]
+           (merge {:id (condition-id path :inside) :rule :inside} row))
+         (inside/writes opts triple))))
+
 (defn all-conditions
   "Every side condition of `triple` under `opts`: the rules' conditions, then
-   one effect condition per operation it calls whose contract `opts` carries."
+   one effect condition per operation it calls whose contract `opts` carries,
+   then, when `opts` has `:types` and `:vars`, one per write that can leave the
+   type of its variable."
   [triple {:keys [contracts] :as opts}]
-  (into (vec (side-conditions triple opts))
-        (keep (fn [op] (when-let [c (get contracts op)] (effect-condition op c))))
-        (called-ops triple)))
+  (-> (vec (side-conditions triple opts))
+      (into (keep (fn [op] (when-let [c (get contracts op)] (effect-condition op c))))
+            (called-ops triple))
+      (into (write-conditions triple opts))))
 
 (defn- obligations-of
   "The side conditions `conditions` of `triple` as proof obligations, by id,
    in the shape of `hive-domain.proof/obligations`."
   [domain triple conditions]
-  (let [prefix (decision-prefix domain triple)]
+  (let [names (theorem-names/by-id domain triple (map :id conditions))]
     (into {}
           (map (fn [c]
-                 (let [named (theorem-name prefix (:id c))]
+                 (let [named (get names (:id c))]
                    [(:id c) (cond-> (if (:refusal c)
                                       (refused-obligation c (:refusal c))
                                       (stated-obligation domain c))
@@ -760,13 +726,15 @@
 
 (defn all-obligations
   "Every side condition `defrefined` requires of `triple`, by id, in the
-   shape of `hive-domain.proof/obligations`: the rules' conditions and, for
-   every operation the tree calls whose contract `domain` carries, the
-   contract effect condition `:refine/op.<op>.effect` (rule `:contract`).
+   shape of `hive-domain.proof/obligations`: the rules' conditions; for every
+   operation the tree calls whose contract `domain` carries, the contract
+   effect condition `:refine/op.<op>.effect` (rule `:contract`); and for every
+   statement whose value can leave the type of the variable it writes,
+   `:refine/s.<path>.inside` (rule `:inside`), that it does not.
    `domain` is the argument of `obligations`."
   [domain triple]
   (obligations-of domain triple
-                  (all-conditions triple (select-keys domain [:contracts :rules]))))
+                  (all-conditions triple (select-keys domain [:contracts :rules :types :vars]))))
 
 ;; ------------------------------------------------------------ interpreter
 

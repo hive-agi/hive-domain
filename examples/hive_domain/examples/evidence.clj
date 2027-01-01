@@ -17,7 +17,9 @@
             [hive-domain.core :as domain]
             [hive-domain.evidence :as evidence]
             [hive-domain.module :as module]
-            [hive-domain.values :as values])
+            [hive-domain.values :as values]
+            [clojure.string :as str]
+            [hive-domain.evidence.ownership :as ownership])
   (:import [java.util Random]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -69,22 +71,43 @@
 
 (defn- because
   "The evidence behind `entry`, in words."
-  [{:keys [status obligations model-checked tested refuted]}]
+  [{:keys [status obligations model-checked tested refuted assumes-fairness]}]
   (case status
     :proven        (let [n (max 1 (count obligations))]
-                     (str n (if (= 1 n) " proof" " proofs") " checked by the kernel"))
+                     (str n (if (= 1 n) " proof" " proofs") " checked by the kernel"
+                          (when assumes-fairness
+                            (str ", assuming " (str/join " and " (ownership/fairness-text
+                                                                 assumes-fairness))))))
     :model-checked (str "holds in the model, " (:distinct-states model-checked) " states visited")
     :tested        (str (:trials tested) " trials passed")
     :failed        (let [states (map :hive-domain/state (get-in refuted [:counterexample :states]))]
                      (str "broken after " (dec (count states)) " steps, in " (pr-str (last states))))
     :unproven      "no evidence"))
 
+(defn- premise-line
+  "The last line of `summary`, in a vector, or nil when `bundle` has both
+   premise lists and names no law whose `:when` never holds."
+  [{:keys [vacuous-premises] :as bundle}]
+  (cond
+    (seq vacuous-premises)
+    [(apply str "premise never holds, so the law says nothing: "
+            (interpose ", " (map name (sort (keys vacuous-premises)))))]
+    (not-every? #(contains? bundle %) [:vacuous-premises :unknown-premises])
+    ["premises not judged: a premise list is missing from this bundle"]))
+
 (defn summary
-  "One line for each law of `bundle`: its name, its status and why."
+  "One line for each law of `bundle`: its name, its status and why. It also says
+   when nobody could tell whether the `:when` of the law ever holds: if it never
+   does, the law says nothing, proven or not. One more line at the end names the
+   laws whose `:when` never holds, or says that the bundle does not tell."
   [bundle]
-  (for [id (sort (keys (:laws bundle)))
-        :let [entry (strongest bundle id)]]
-    (str (name id) ": " (name (:status entry)) ", " (because entry))))
+  (concat
+   (for [id (sort (keys (:laws bundle)))
+         :let [entry (strongest bundle id)
+               unknown (get-in bundle [:unknown-premises id :reason])]]
+     (str (name id) ": " (name (:status entry)) ", " (because entry)
+          (when unknown (str ", premise not judged: " (name unknown)))))
+   (premise-line bundle)))
 
 (defn bundle-with
   "The evidence bundle of `spec` with the test runs `tests`, and no proof."

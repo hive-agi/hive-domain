@@ -112,7 +112,8 @@
     "The transitions, each also a function of state and input with the same answer:"]
    (map transition-line transitions)
    ["For a transition t, tRefusal answers the refusal or null, and tEnabled a"
-    "boolean. Those two and the invariants expect values of their types."
+    "boolean, false for a state or an input outside its type. tRefusal and the"
+    "invariants expect values of their types."
     ""
     "Every number is an integer within the limits stated at its type. Round what a"
     "browser measures before it goes in: 1.5 is out of every type."
@@ -307,12 +308,18 @@
                          checks)
                     ["return null;"])}))
 
-(defn- enabled-text [f state-record {:keys [id refusal-name enabled-name input-record]}]
+(defn- enabled-text
+  "True only for values of the types: a guard that does not read the input would
+   hold for a missing one, and one that reads it would throw."
+  [f state-record {:keys [id refusal-name enabled-name input-record]}]
   (form/function
-   f {:name enabled-name :text-lines [(str "True when the guard of " id " holds.")]
+   f {:name enabled-name
+      :text-lines [(str "True when the guard of " id " holds. False for a value outside its type.")]
       :params (typed-params state-record input-record)
       :returns "boolean"
-      :body [(str "return " refusal-name "(state_, input_) === null;")]}))
+      :body [(str "return " (:validate-name state-record) "(state_) === null && "
+                  (:validate-name input-record) "(input_) === null && "
+                  refusal-name "(state_, input_) === null;")]}))
 
 (defn- without-negative-zero
   "`text` with the double -0 read as 0, where `lo` to `hi` holds zero."

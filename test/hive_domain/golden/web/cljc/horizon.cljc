@@ -12,7 +12,8 @@
    The transitions, each also a function of state and input with the same answer:
      :horizon/save  save, input checked by validate-pass
    For a transition t, t-refusal answers the refusal id or nil, and t-enabled a
-   boolean. Those two and the invariants expect values of their types.
+   boolean, false for a state or an input outside its type. t-refusal and the
+   invariants expect values of their types.
 
    validate-state and its siblings answer nil for a value of the type, else the
    first problem, so nil is the good answer:
@@ -85,9 +86,11 @@
     :horizon/last-read-behind-watermark))
 
 (defn save-enabled
-  "True when the guard of :horizon/save holds."
+  "True when the guard of :horizon/save holds. False for a value outside its type."
   [state* input*]
-  (nil? (save-refusal state* input*)))
+  (and (nil? (validate-state state*))
+       (nil? (validate-pass input*))
+       (nil? (save-refusal state* input*))))
 
 (defn save
   "Takes the step :horizon/save; answers as step does."

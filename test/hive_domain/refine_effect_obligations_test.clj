@@ -52,6 +52,13 @@
   [triple opts]
   (set (map :id (rf/all-conditions triple opts))))
 
+(defn- typed
+  "The options of an expansion over the `:types`, `:vars` and `:contracts` of
+   `domain`."
+  [{:keys [types] :as domain}]
+  (assoc (select-keys domain [:vars :contracts])
+         :domain {:domain/id :refine/effects :types types}))
+
 (deftest existing-bootstrap-decisions-have-all-the-required-ids
   (doseq [id (sort (keys (boot/trees)))]
     (testing (str id)
@@ -73,37 +80,34 @@
   (let [cases [{:label :twice :tree twice-tree
                 :domain {:types small-types :vars {:n :t/small :k :t/small}
                          :contracts {:user/twice twice-contract}}
-                :opts {:contracts {:user/twice twice-contract}}
                 :effect :refine/op.user.twice.effect :op :user/twice}
                {:label :bump :tree bump-tree
                 :domain {:types small-types :vars {:n :t/small :k :t/small :x :t/small}
                          :contracts {:user/bump bump-contract}}
-                :opts {:contracts {:user/bump bump-contract}}
                 :effect :refine/op.user.bump.effect :op :user/bump}]]
-    (doseq [{:keys [label tree domain opts effect op] :as c} cases]
+    (doseq [{:keys [label tree domain effect op]} cases]
       (testing (str label)
-        (let [required (required-ids tree opts)
+        (let [required (required-ids tree (typed domain))
               pub (rf/all-obligations domain tree)
               rules (rf/obligations domain tree)]
           (is (contains? required effect) (pr-str required))
+          (is (contains? required :refine/s.inside)
+              "the effect can leave 0..6, so its write has a condition")
           (is (= required (set (keys pub)))
               "the id set equals the side conditions defrefined requires")
-          (is (= required (stated-ids tree opts)))
+          (is (= required (stated-ids tree domain)))
           (is (every? :theorem-name (vals pub)))
           (is (= {:law effect :kind :refinement :rule :contract :path [:op op]}
                  (select-keys (get pub effect) [:law :kind :rule :path])))
-          (is (not (contains? rules effect))
-              "rf/obligations keeps its current behaviour and omits the effect condition")
-          (is (= (set (keys rules)) (set (keys (rf/obligations domain tree))))
-              "and is unchanged between calls"))))))
+          (is (= #{:refine/s.pre :refine/s.post} (set (keys rules)))
+              "rf/obligations states the rules' conditions alone"))))))
 
 (deftest all-obligations-is-the-proof-shape-of-all-conditions
   (let [dom {:types small-types :vars {:n :t/small :k :t/small}
              :contracts {:user/twice twice-contract}}
         pub (rf/all-obligations dom twice-tree)
         effect (get pub :refine/op.user.twice.effect)]
-    (is (= (set (map :id (rf/all-conditions twice-tree {:contracts (:contracts dom)})))
-           (set (keys pub))))
+    (is (= (set (map :id (rf/all-conditions twice-tree dom))) (set (keys pub))))
     (is (= :refine/op.user.twice.effect (:law effect)))
     (is (= :ready-to-lower (:status effect)))
     (is (re-matches #"refine_[0-9a-f]{12}_op_user_twice_effect"

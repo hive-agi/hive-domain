@@ -57,7 +57,8 @@
        :reserved-ranges [],
        :reserved-names []}}},
     :uci/phase
-    {:schema [:enum :down :handshake :idle :searching :stopping :quit],
+    {:schema
+     [:enum :down :handshake :idle :searching :stopping :quit :failed],
      :wire
      {:proto
       {:kind :enum,
@@ -66,6 +67,7 @@
        :name "uci.Phase",
        :values
        {:down 0,
+        :failed 6,
         :handshake 1,
         :idle 2,
         :quit 5,
@@ -78,7 +80,8 @@
         2 "PHASE_IDLE",
         3 "PHASE_SEARCHING",
         4 "PHASE_STOPPING",
-        5 "PHASE_QUIT"},
+        5 "PHASE_QUIT",
+        6 "PHASE_FAILED"},
        :aliases {},
        :reserved #{},
        :reserved-ranges [],
@@ -137,7 +140,7 @@
        :guard
        [:in
         [:get [:var :state] :phase]
-        #{:handshake :idle :stopping :searching}],
+        #{:handshake :idle :stopping :searching :failed}],
        :updates {:phase :down, :positioned false},
        :input-domain [{}]},
       :uci/transport-failed
@@ -145,7 +148,7 @@
        :state :uci/engine-state,
        :input :uci/no-input,
        :guard [:not [:= [:get [:var :state] :phase] :quit]],
-       :updates {:phase :down, :positioned false},
+       :updates {:phase :failed, :positioned false},
        :input-domain [{}]},
       :uci/set-position
       {:id :uci/set-position,
@@ -183,35 +186,40 @@
 (def manifest
   {:machine :uci/engine,
    :spec-hash
-   "sha256:2cea8f4e76de00beca9111713d299ed7da36f40e5714989a7627af73aa91d04d",
+   "sha256:2f6e5e5d0c1e5d1426554159f61c070219e966fa878561875ee1f1d72451217f",
    :binding-hash
-   "sha256:7d6f8b57cabaa900739facec202bf8d9982ec9dfe73379beed1c68447bc52556",
+   "sha256:f99b25eda43979e3a5ad91e04feef559de7168e2e5425f82bb08c602ba90be22",
    :transitions
    {:uci/best-move
     {:direction :observation,
      :effect :engine/reply,
      :input :uci/no-input,
-     :output :uci/engine-state},
+     :output :uci/engine-state,
+     :failure {:transition :uci/transport-failed, :input {}}},
     :uci/crash
     {:direction :internal,
      :effect :engine/release,
      :input :uci/no-input,
-     :output :uci/engine-state},
+     :output :uci/engine-state,
+     :failure {:transition :uci/transport-failed, :input {}}},
     :uci/go
     {:direction :command,
      :effect :wire/go,
      :input :uci/no-input,
-     :output :uci/engine-state},
+     :output :uci/engine-state,
+     :failure {:transition :uci/transport-failed, :input {}}},
     :uci/launch
     {:direction :command,
      :effect :engine/start,
      :input :uci/no-input,
-     :output :uci/engine-state},
+     :output :uci/engine-state,
+     :failure {:transition :uci/transport-failed, :input {}}},
     :uci/quit
     {:direction :command,
      :effect :wire/quit,
      :input :uci/no-input,
-     :output :uci/engine-state},
+     :output :uci/engine-state,
+     :failure {:transition :uci/transport-failed, :input {}}},
     :uci/ready
     {:direction :observation,
      :effect :pure,
@@ -221,12 +229,14 @@
     {:direction :command,
      :effect :wire/position,
      :input :uci/no-input,
-     :output :uci/engine-state},
+     :output :uci/engine-state,
+     :failure {:transition :uci/transport-failed, :input {}}},
     :uci/stop
     {:direction :command,
      :effect :wire/stop,
      :input :uci/no-input,
-     :output :uci/engine-state},
+     :output :uci/engine-state,
+     :failure {:transition :uci/transport-failed, :input {}}},
     :uci/transport-failed
     {:direction :internal,
      :effect :pure,
@@ -236,22 +246,37 @@
 (def ^:private glue-table
   {:machine :uci/engine,
    :spec-hash
-   "sha256:2cea8f4e76de00beca9111713d299ed7da36f40e5714989a7627af73aa91d04d",
+   "sha256:2f6e5e5d0c1e5d1426554159f61c070219e966fa878561875ee1f1d72451217f",
    :bindings
    [{:transition :uci/best-move,
      :direction :observation,
-     :effect :engine/reply}
+     :effect :engine/reply,
+     :failure {:transition :uci/transport-failed, :input {}}}
     {:transition :uci/crash,
      :direction :internal,
-     :effect :engine/release}
-    {:transition :uci/go, :direction :command, :effect :wire/go}
-    {:transition :uci/launch, :direction :command, :effect :engine/start}
-    {:transition :uci/quit, :direction :command, :effect :wire/quit}
+     :effect :engine/release,
+     :failure {:transition :uci/transport-failed, :input {}}}
+    {:transition :uci/go,
+     :direction :command,
+     :effect :wire/go,
+     :failure {:transition :uci/transport-failed, :input {}}}
+    {:transition :uci/launch,
+     :direction :command,
+     :effect :engine/start,
+     :failure {:transition :uci/transport-failed, :input {}}}
+    {:transition :uci/quit,
+     :direction :command,
+     :effect :wire/quit,
+     :failure {:transition :uci/transport-failed, :input {}}}
     {:transition :uci/ready, :direction :observation, :effect :pure}
     {:transition :uci/set-position,
      :direction :command,
-     :effect :wire/position}
-    {:transition :uci/stop, :direction :command, :effect :wire/stop}
+     :effect :wire/position,
+     :failure {:transition :uci/transport-failed, :input {}}}
+    {:transition :uci/stop,
+     :direction :command,
+     :effect :wire/stop,
+     :failure {:transition :uci/transport-failed, :input {}}}
     {:transition :uci/transport-failed,
      :direction :internal,
      :effect :pure}]})
@@ -261,3 +286,103 @@
 
 #?(:clj (defn driver [runtime]
           ((requiring-resolve 'hive-domain.glue.driver/driver) spec glue-table manifest runtime)))
+
+#?(:clj
+  (defn host-config
+    "What a person writes: one leaf (fn [intent done!] ...) per effect and
+     the timeout. A leaf must call its done! with :ack, :failure (definitely
+     not applied) or :ambiguous; returning one of them settles nothing."
+    []
+    {:timeout-ns nil
+     :leaves
+     {:engine/release nil
+      :engine/reply nil
+      :engine/start nil
+      :wire/go nil
+      :wire/position nil
+      :wire/quit nil
+      :wire/stop nil}}))
+
+#?(:clj
+  (defn host
+    "Run a filled in (host-config): a worker, a tick and the buffer. Returns
+     {:port :runtime}; application callers need only {:port ...}."
+    [config]
+    ((requiring-resolve 'hive-domain.glue.host/start) driver config)))
+
+#?(:clj
+  (defn observe-best-move!
+    "Observation :uci/best-move, effect :engine/reply.
+     Answers :reserved (accepted, NOT done yet) or :refused.
+     Answers :buffered (kept, NOT applied yet) while an effect is in flight."
+    [host input]
+    ((get-in host [:runtime :observe!]) :uci/best-move input)))
+
+#?(:clj
+  (defn internal-crash!
+    "Internal :uci/crash, effect :engine/release.
+     Answers :reserved (accepted, NOT done yet) or :refused.
+     Answers :buffered (kept, NOT applied yet) while an effect is in flight."
+    [host input]
+    ((get-in host [:runtime :internal!]) :uci/crash input)))
+
+#?(:clj
+  (defn request-go!
+    "Command :uci/go, effect :wire/go.
+     Answers :reserved (accepted, NOT done yet) or :refused."
+    ([host input]
+     ((get-in host [:port :request!]) :uci/go input))
+    ([host input expected-version]
+     ((get-in host [:port :request!]) :uci/go input expected-version))))
+
+#?(:clj
+  (defn request-launch!
+    "Command :uci/launch, effect :engine/start.
+     Answers :reserved (accepted, NOT done yet) or :refused."
+    ([host input]
+     ((get-in host [:port :request!]) :uci/launch input))
+    ([host input expected-version]
+     ((get-in host [:port :request!]) :uci/launch input expected-version))))
+
+#?(:clj
+  (defn request-quit!
+    "Command :uci/quit, effect :wire/quit.
+     Answers :reserved (accepted, NOT done yet) or :refused."
+    ([host input]
+     ((get-in host [:port :request!]) :uci/quit input))
+    ([host input expected-version]
+     ((get-in host [:port :request!]) :uci/quit input expected-version))))
+
+#?(:clj
+  (defn observe-ready!
+    "Observation :uci/ready, no effect.
+     Answers :ack or :refused.
+     Answers :buffered (kept, NOT applied yet) while an effect is in flight."
+    [host input]
+    ((get-in host [:runtime :observe!]) :uci/ready input)))
+
+#?(:clj
+  (defn request-set-position!
+    "Command :uci/set-position, effect :wire/position.
+     Answers :reserved (accepted, NOT done yet) or :refused."
+    ([host input]
+     ((get-in host [:port :request!]) :uci/set-position input))
+    ([host input expected-version]
+     ((get-in host [:port :request!]) :uci/set-position input expected-version))))
+
+#?(:clj
+  (defn request-stop!
+    "Command :uci/stop, effect :wire/stop.
+     Answers :reserved (accepted, NOT done yet) or :refused."
+    ([host input]
+     ((get-in host [:port :request!]) :uci/stop input))
+    ([host input expected-version]
+     ((get-in host [:port :request!]) :uci/stop input expected-version))))
+
+#?(:clj
+  (defn internal-transport-failed!
+    "Internal :uci/transport-failed, no effect.
+     Answers :ack or :refused.
+     Answers :buffered (kept, NOT applied yet) while an effect is in flight."
+    [host input]
+    ((get-in host [:runtime :internal!]) :uci/transport-failed input)))

@@ -87,7 +87,7 @@
 (defn- closes? [label]
   (not (or (omega-limited label) (re-find #"counts-slots" label))))
 
-(deftest the-limit-stays-open-while-a-sibling-it-assumes-is
+(deftest the-limit-is-proven-without-the-siblings-that-run-out-of-budget
   ;; A backend that answers as the kernel was measured to: the steps of the
   ;; invariants that do not close run out of budget, all else is proven.
   (let [artifact (domain/compile-domain (todo/spec "todo"))
@@ -101,14 +101,26 @@
                             (assoc (select-keys lowered [:theorem :params :prop :tactics])
                                    :status :proven)))
                  :verify (constantly true)}
-        bundle (evidence/bundle (proof/prove! artifact backend) {:module "todo"})
-        open (sort (map #(keyword "todo" %) (remove closes? todo/invariant-labels)))]
-    (is (= 20 (count open)))
-    (is (= {:status :open :obligations 16 :assumes-unproven open}
-           (get-in bundle [:inductive :todo/list :todo/live-bounded])))
-    (is (= :unproven (get-in bundle [:machines :todo/list :invariants :todo/live-bounded :status])))
-    (testing "the lines a prove run prints name live-bounded and what keeps it open"
-      (let [line (last (joint/open-lines bundle))]
+        bundle-of #(evidence/bundle (proof/prove! artifact backend %) {:module "todo"})
+        ids (fn [labels] (sort (map #(keyword "todo" %) labels)))
+        open (ids (remove closes? todo/invariant-labels))
+        closed (ids (filter closes? todo/invariant-labels))]
+    (is (= [20 7] (map count [open closed])))
+    (testing "each of the other seven assumes those seven alone"
+      (let [bundle (bundle-of nil)
+            entries (get-in bundle [:machines :todo/list :invariants])
+            certificates (map (:certificates bundle)
+                              (mapcat (comp :obligations entries) closed))]
+        (is (= #{:proven} (set (map (comp :status entries) closed))))
+        (is (= #{:unproven} (set (map (comp :status entries) open))))
+        (is (= #{[] closed} (set (map :assumes certificates))))
+        (is (= [] (evidence/audit bundle)))))
+    (testing "without the retry they are open, and prove prints what keeps them so"
+      (let [bundle (bundle-of {:retry-limit 0})
+            line (last (joint/open-lines bundle))]
+        (is (= {:status :open :obligations 16 :assumes-unproven open
+                :retry-stopped {:reason :retry-limit :limit 0 :spent 0 :needed 105}}
+               (get-in bundle [:inductive :todo/list :todo/live-bounded])))
         (is (str/includes? line ":todo/live-bounded"))
         (is (str/includes? line "they assume"))
         (is (every? #(str/includes? line (str %)) open))))))

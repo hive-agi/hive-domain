@@ -126,6 +126,14 @@
       (is (= "display_name" (get-in w [:fields-by-number 4 :name])))
       (is (= :display-name (get-in w [:fields-by-number 4 :key]))))))
 
+(deftest the-json-schema-names-the-clojure-keys-not-the-wire-names
+  ;; doc/first-use.md says so.
+  (let [domain (:domain (proto/transpile! (payment-config (temp-project))))
+        item :hive.domain.test.v1/allocation-item
+        schema (get-in (domain/compile-domain domain) [:types item :malli :json-schema])]
+    (is (= #{:parcela-id :amount :note :labels} (set (keys (:properties schema)))))
+    (is (= "parcelaId" (get-in (proto-wire domain item) [:fields-by-number 1 :json-name])))))
+
 (deftest field-numbers-carry-kind-label-and-reference
   (let [w (proto-wire (wire-domain) :hive.domain.test.v1/wire-envelope)]
     (testing "a scalar arm, in full"

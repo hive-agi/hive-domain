@@ -1,0 +1,649 @@
+{:machines
+ {:caixa/machine
+  {:dropped
+   [{:transition :caixa/apply-r1,
+     :dropped [:= [:get [:var :state] :status] :open],
+     :killed? true,
+     :states 18}
+    {:transition :caixa/apply-r1,
+     :dropped [:= [:get [:var :state] :applied-1] 0],
+     :killed? true,
+     :states 18}
+    {:transition :caixa/apply-r2,
+     :dropped [:= [:get [:var :state] :status] :open],
+     :killed? true,
+     :states 18}
+    {:transition :caixa/apply-r2,
+     :dropped [:= [:get [:var :state] :applied-2] 0],
+     :killed? true,
+     :states 18}
+    {:transition :caixa/close,
+     :dropped [:= [:get [:var :state] :status] :open],
+     :killed? false,
+     :states 18}
+    {:transition :caixa/reject-closed,
+     :dropped [:= [:get [:var :state] :status] :closed],
+     :killed? false,
+     :states 18}
+    {:transition :caixa/replay-r1,
+     :dropped [:>= [:get [:var :state] :applied-1] 1],
+     :killed? false,
+     :states 18}
+    {:transition :caixa/replay-r2,
+     :dropped [:>= [:get [:var :state] :applied-2] 1],
+     :killed? false,
+     :states 18}],
+   :negated
+   {:mutants 6,
+    :unjustified [],
+    :equivalent
+    [{:transition :caixa/reject-closed,
+      :negated [:= [:get [:var :state] :status] :closed],
+      :class :stutter-only}
+     {:transition :caixa/replay-r1,
+      :negated [:>= [:get [:var :state] :applied-1] 1],
+      :class :stutter-only}
+     {:transition :caixa/replay-r2,
+      :negated [:>= [:get [:var :state] :applied-2] 1],
+      :class :stutter-only}]}},
+  :outbound/message
+  {:dropped
+   [{:transition :outbound/admit,
+     :dropped [:= [:get [:var :state] :status] :queued],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/admit,
+     :dropped [:= [:get [:var :state] :admitted-at] -1],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/admit,
+     :dropped [:= [:get [:var :state] :attempts] 0],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/admit,
+     :dropped
+     [:implies
+      [:= [:get [:var :input] :priority-class] :frontline-agent]
+      [:< [:get [:var :state] :live-count] 4]],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/admit,
+     :dropped
+     [:implies
+      [:= [:get [:var :input] :priority-class] :office-human]
+      [:< [:get [:var :state] :live-count] 3]],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/admit,
+     :dropped
+     [:implies
+      [:=
+       [:get [:var :input] :priority-class]
+       :automated-transactional]
+      [:< [:get [:var :state] :live-count] 2]],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/admit,
+     :dropped
+     [:implies
+      [:= [:get [:var :input] :priority-class] :bulk]
+      [:< [:get [:var :state] :live-count] 1]],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/cancel,
+     :dropped
+     [:and
+      [:= [:get [:var :state] :status] :queued]
+      [:>= [:get [:var :state] :admitted-at] 0]],
+     :killed? true,
+     :states 254}
+    {:transition :outbound/cancel,
+     :dropped [:> [:get [:var :state] :live-count] 0],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/epoch-bump,
+     :dropped [:< [:get [:var :state] :current-epoch] 1],
+     :killed? true,
+     :states 254}
+    {:transition :outbound/expire,
+     :dropped
+     [:and
+      [:= [:get [:var :state] :status] :queued]
+      [:>= [:get [:var :state] :admitted-at] 0]],
+     :killed? true,
+     :states 254}
+    {:transition :outbound/expire,
+     :dropped [:> [:get [:var :state] :live-count] 0],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/provider-accept,
+     :dropped [:= [:get [:var :state] :status] :sending],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/provider-accept,
+     :dropped
+     [:<
+      [:get [:var :state] :non-acceptances]
+      [:get [:var :state] :adapter-calls]],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/provider-accept,
+     :dropped [:> [:get [:var :state] :live-count] 0],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/provider-reject,
+     :dropped
+     [:and
+      [:= [:get [:var :state] :status] :sending]
+      [:<
+       [:get [:var :state] :non-acceptances]
+       [:get [:var :state] :adapter-calls]]
+      [:> [:get [:var :state] :live-count] 0]],
+     :killed? true,
+     :states 254}
+    {:transition :outbound/provider-reject,
+     :dropped
+     [:or
+      [:and
+       [:= [:get [:var :input] :next-status] :queued]
+       [:< [:get [:var :state] :attempts] 3]]
+      [:and
+       [:= [:get [:var :input] :next-status] :failed]
+       [:= [:get [:var :state] :attempts] 3]]],
+     :killed? true,
+     :states 254}
+    {:transition :outbound/retry,
+     :dropped
+     [:and
+      [:= [:get [:var :state] :status] :queued]
+      [:>= [:get [:var :state] :admitted-at] 0]],
+     :killed? true,
+     :states 302}
+    {:transition :outbound/retry,
+     :dropped [:> [:get [:var :state] :attempts] 0],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/retry,
+     :dropped [:< [:get [:var :state] :attempts] 3],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/retry,
+     :dropped
+     [:=
+      [:get [:var :state] :attempts]
+      [:get [:var :state] :adapter-calls]],
+     :killed? true,
+     :states 254}
+    {:transition :outbound/retry,
+     :dropped
+     [:=
+      [:get [:var :state] :non-acceptances]
+      [:get [:var :state] :adapter-calls]],
+     :killed? false,
+     :states 254}
+    {:transition :outbound/start-send,
+     :dropped
+     [:and
+      [:and
+       [:= [:get [:var :state] :status] :queued]
+       [:>= [:get [:var :state] :admitted-at] 0]]
+      [:<
+       [:get [:var :state] :adapter-calls]
+       [:get [:var :state] :attempts]]
+      [:=
+       [:get [:var :state] :non-acceptances]
+       [:get [:var :state] :adapter-calls]]],
+     :killed? true,
+     :states 254}
+    {:transition :outbound/start-send,
+     :dropped
+     [:=
+      [:get [:var :input] :epoch]
+      [:get [:var :state] :current-epoch]],
+     :killed? true,
+     :states 482}],
+   :negated
+   {:mutants 8,
+    :unjustified
+    [{:transition :outbound/epoch-bump,
+      :negated [:< [:get [:var :state] :current-epoch] 1]}],
+    :equivalent []}},
+  :parcela/machine
+  {:dropped
+   [{:transition :parcela/cancel,
+     :dropped [:in [:get [:var :state] :status] #{:pending :overdue}],
+     :killed? true,
+     :states 15}
+    {:transition :parcela/edit-details,
+     :dropped [:in [:get [:var :state] :status] #{:pending :overdue}],
+     :killed? true,
+     :states 15}
+    {:transition :parcela/late-settlement,
+     :dropped
+     [:in [:get [:var :state] :status] #{:received :canceled}],
+     :killed? false,
+     :states 15}
+    {:transition :parcela/mark-overdue,
+     :dropped [:= [:get [:var :state] :status] :pending],
+     :killed? true,
+     :states 15}
+    {:transition :parcela/publish-entry,
+     :dropped [:= [:get [:var :state] :status] :received],
+     :killed? true,
+     :states 15}
+    {:transition :parcela/publish-entry,
+     :dropped [:= [:get [:var :state] :ledger-entries] 0],
+     :killed? true,
+     :states 15}
+    {:transition :parcela/receive,
+     :dropped [:in [:get [:var :state] :status] #{:pending :overdue}],
+     :killed? true,
+     :states 15}
+    {:transition :parcela/settle-from-provider,
+     :dropped [:in [:get [:var :state] :status] #{:pending :overdue}],
+     :killed? true,
+     :states 15}
+    {:transition :parcela/settle-from-provider,
+     :dropped
+     [:= [:get [:var :input] :paid] [:get [:var :state] :amount]],
+     :killed? true,
+     :states 15}],
+   :negated
+   {:mutants 7,
+    :unjustified [],
+    :equivalent
+    [{:transition :parcela/late-settlement,
+      :negated
+      [:in [:get [:var :state] :status] #{:received :canceled}],
+      :class :stutter-only}]}},
+  :todo/list
+  {:dropped
+   [{:transition :todo/add-1,
+     :dropped [:= [:get [:var :state] :next] 1],
+     :killed? true,
+     :states 28}
+    {:transition :todo/add-2,
+     :dropped [:= [:get [:var :state] :next] 2],
+     :killed? true,
+     :states 28}
+    {:transition :todo/add-3,
+     :dropped [:= [:get [:var :state] :next] 3],
+     :killed? true,
+     :states 28}
+    {:transition :todo/add-3,
+     :dropped [:< [:get [:var :state] :live] 2],
+     :killed? true,
+     :states 28}
+    {:transition :todo/complete-1,
+     :dropped [:= [:get [:var :state] :slot-1] :open],
+     :killed? true,
+     :states 28}
+    {:transition :todo/complete-2,
+     :dropped [:= [:get [:var :state] :slot-2] :open],
+     :killed? true,
+     :states 28}
+    {:transition :todo/complete-3,
+     :dropped [:= [:get [:var :state] :slot-3] :open],
+     :killed? true,
+     :states 28}
+    {:transition :todo/remove-done-1,
+     :dropped [:= [:get [:var :state] :slot-1] :done],
+     :killed? true,
+     :states 28}
+    {:transition :todo/remove-done-2,
+     :dropped [:= [:get [:var :state] :slot-2] :done],
+     :killed? true,
+     :states 28}
+    {:transition :todo/remove-done-3,
+     :dropped [:= [:get [:var :state] :slot-3] :done],
+     :killed? true,
+     :states 28}
+    {:transition :todo/remove-open-1,
+     :dropped [:= [:get [:var :state] :slot-1] :open],
+     :killed? true,
+     :states 28}
+    {:transition :todo/remove-open-2,
+     :dropped [:= [:get [:var :state] :slot-2] :open],
+     :killed? true,
+     :states 28}
+    {:transition :todo/remove-open-3,
+     :dropped [:= [:get [:var :state] :slot-3] :open],
+     :killed? true,
+     :states 28}
+    {:transition :todo/reopen-1,
+     :dropped [:= [:get [:var :state] :slot-1] :done],
+     :killed? true,
+     :states 28}
+    {:transition :todo/reopen-2,
+     :dropped [:= [:get [:var :state] :slot-2] :done],
+     :killed? true,
+     :states 28}
+    {:transition :todo/reopen-3,
+     :dropped [:= [:get [:var :state] :slot-3] :done],
+     :killed? true,
+     :states 28}],
+   :negated {:mutants 15, :unjustified [], :equivalent []}}},
+ :specs
+ [{:transition :caixa/apply-r1,
+   :dropped [:= [:get [:var :state] :status] :open],
+   :killed? true,
+   :errors
+   [[[:caixa/machine :transition :caixa/apply-r1]
+     :enabled-transition-leaves-finite-state-domain]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]]}
+  {:transition :caixa/apply-r1,
+   :dropped [:= [:get [:var :state] :applied-1] 0],
+   :killed? true,
+   :errors
+   [[[:caixa/machine :transition :caixa/apply-r1]
+     :enabled-transition-leaves-finite-state-domain]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]]}
+  {:transition :caixa/apply-r2,
+   :dropped [:= [:get [:var :state] :status] :open],
+   :killed? true,
+   :errors
+   [[[:caixa/machine :transition :caixa/apply-r2]
+     :enabled-transition-leaves-finite-state-domain]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]]}
+  {:transition :caixa/apply-r2,
+   :dropped [:= [:get [:var :state] :applied-2] 0],
+   :killed? true,
+   :errors
+   [[[:caixa/machine :transition :caixa/apply-r2]
+     :enabled-transition-leaves-finite-state-domain]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.apply-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.apply-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.apply-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]]}
+  {:transition :caixa/close,
+   :dropped [:= [:get [:var :state] :status] :open],
+   :killed? true,
+   :errors
+   [[[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.close.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.close.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.close.1
+      :checked-on]
+     :law-premise-narrower-than-guard]]}
+  {:transition :caixa/reject-closed,
+   :dropped [:= [:get [:var :state] :status] :closed],
+   :killed? true,
+   :errors
+   [[[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.reject-closed.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.reject-closed.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.reject-closed.3
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.reject-closed.4
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.reject-closed.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.reject-closed.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.reject-closed.3
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.reject-closed.4
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.reject-closed.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.reject-closed.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.reject-closed.3
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.reject-closed.4
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine :law :caixa/reject-changes-nothing.1 :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine :law :caixa/reject-changes-nothing.2 :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine :law :caixa/reject-changes-nothing.3 :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine :law :caixa/reject-changes-nothing.4 :checked-on]
+     :law-premise-narrower-than-guard]]}
+  {:transition :caixa/replay-r1,
+   :dropped [:>= [:get [:var :state] :applied-1] 1],
+   :killed? true,
+   :errors
+   [[[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.replay-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.replay-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.replay-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.replay-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.replay-r1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.replay-r1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/replay-changes-nothing-1.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/replay-changes-nothing-1.2
+      :checked-on]
+     :law-premise-narrower-than-guard]]}
+  {:transition :caixa/replay-r2,
+   :dropped [:>= [:get [:var :state] :applied-2] 1],
+   :killed? true,
+   :errors
+   [[[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.replay-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-1.replay-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.replay-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/applied-is-final-2.replay-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.replay-r2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/balance-never-decreases.replay-r2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/replay-changes-nothing-2.1
+      :checked-on]
+     :law-premise-narrower-than-guard]
+    [[:caixa/machine
+      :law
+      :caixa/replay-changes-nothing-2.2
+      :checked-on]
+     :law-premise-narrower-than-guard]]}]}

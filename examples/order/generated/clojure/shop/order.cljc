@@ -14,7 +14,8 @@
      :order.v1/pay  pay, input checked by validate-payment
      :order.v1/ship  ship, input checked by validate-caller
    For a transition t, t-refusal answers the refusal id or nil, and t-enabled a
-   boolean. Those two and the invariants expect values of their types.
+   boolean, false for a state or an input outside its type. t-refusal and the
+   invariants expect values of their types.
 
    validate-order and its siblings answer nil for a value of the type, else the
    first problem, so nil is the good answer:
@@ -92,9 +93,11 @@
     :hive-domain.emit.web/unnamed))
 
 (defn cancel-enabled
-  "True when the guard of :order.v1/cancel holds."
+  "True when the guard of :order.v1/cancel holds. False for a value outside its type."
   [state* input*]
-  (nil? (cancel-refusal state* input*)))
+  (and (nil? (validate-order state*))
+       (nil? (validate-caller input*))
+       (nil? (cancel-refusal state* input*))))
 
 (defn cancel
   "Takes the step :order.v1/cancel; answers as step does."
@@ -121,9 +124,11 @@
     :hive-domain.emit.web/unnamed))
 
 (defn pay-enabled
-  "True when the guard of :order.v1/pay holds."
+  "True when the guard of :order.v1/pay holds. False for a value outside its type."
   [state* input*]
-  (nil? (pay-refusal state* input*)))
+  (and (nil? (validate-order state*))
+       (nil? (validate-payment input*))
+       (nil? (pay-refusal state* input*))))
 
 (defn pay
   "Takes the step :order.v1/pay; answers as step does."
@@ -150,9 +155,11 @@
     :hive-domain.emit.web/unnamed))
 
 (defn ship-enabled
-  "True when the guard of :order.v1/ship holds."
+  "True when the guard of :order.v1/ship holds. False for a value outside its type."
   [state* input*]
-  (nil? (ship-refusal state* input*)))
+  (and (nil? (validate-order state*))
+       (nil? (validate-caller input*))
+       (nil? (ship-refusal state* input*))))
 
 (defn ship
   "Takes the step :order.v1/ship; answers as step does."

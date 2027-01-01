@@ -56,7 +56,7 @@
                    (map #(apply str (Character/toUpperCase ^char (first %)) (rest %)))
                    (apply str))]
     (cond
-      (#{"Integers" "Naturals"} title) (str "Machine_" title)
+      (#{"Integers" "Naturals" "Sequences"} title) (str "Machine_" title)
       (and (seq title) (Character/isLetter ^char (first title))) title
       :else (str "Machine_" title))))
 
@@ -166,6 +166,15 @@
     "UNCHANGED" "UNION" "USE" "VARIABLE" "VARIABLES" "WF_" "WITH" "WITNESS"
     "Nat" "Int" "Infinity"})
 
+(def ^:private sequences-fields
+  "Named operators imported by EXTENDS Sequences."
+  #{"Seq" "Len" "Append" "Head" "Tail" "SubSeq" "SelectSeq"})
+
+(defn- extends-sequences? [{:keys [actions safety properties]}]
+  (boolean (some #(str/includes? (:text %) "Len(") (concat actions safety properties))))
+
+(m/=> extends-sequences? [:=> [:cat :map] :boolean])
+
 (defn- state-plan [initial state-schema]
   (let [context {:part :state-type}
         states (lowered! (lower/values state-schema) context)
@@ -184,11 +193,17 @@
       (refuse! :invalid-field-identifiers {:part :state-type :names (vec bad-names)}))
     {:fields fields :states (set states) :text (finite-set! states context)}))
 
-(defn- declared-sequences [schema]
-  (let [type (adapter/raise schema)]
-    (when (= :record (:kind type))
-      (into #{} (keep (fn [{:keys [key type]}] (when (= :list (:kind type)) key)))
-            (:fields type)))))
+(defn- declared-sequences
+  "The fields a `:map` state schema declares `:vector`, whatever properties
+   the map or its entries carry. Any other state schema declares none."
+  [schema]
+  (when (and (vector? schema) (= :map (first schema)))
+    (into #{}
+          (comp (filter vector?)
+                (keep (fn [entry]
+                        (when (= :list (:kind (adapter/raise (peek entry))))
+                          (first entry)))))
+          (rest schema))))
 
 (defn- module-plan
   "Collect every lowered part of a machine into one plan map; throws a refusal."
@@ -204,6 +219,14 @@
      :safety (law-plan :invariant invariants laws state)
      :properties (law-plan :liveness liveness laws state)}))
 
+(defn- check-sequences-fields! [{:keys [fields] :as plan}]
+  (when (extends-sequences? plan)
+    (let [names (filterv sequences-fields (map identifier fields))]
+      (when (seq names)
+        (refuse! :invalid-field-identifiers {:part :state-type :names names})))))
+
+(m/=> check-sequences-fields! [:=> [:cat :map] :nil])
+
 (defn- check-collisions! [{:keys [id fields steps actions safety properties]}]
   (let [names (map identifier fields)
         generated (filter #(re-matches #"expr_q[0-9]+" %) names)]
@@ -216,9 +239,9 @@
 (defn- variables [{:keys [fields]}]
   (str/join ", " (map identifier fields)))
 
-(defn- header-section [{:keys [name actions safety properties]}]
-  (let [length? (some #(str/includes? (:text %) "Len(") (concat actions safety properties))]
-    [(str "---- MODULE " name " ----\nEXTENDS Integers" (when length? ", Sequences"))]))
+(defn- header-section [{:keys [name] :as plan}]
+  [(str "---- MODULE " name " ----\nEXTENDS Integers"
+        (when (extends-sequences? plan) ", Sequences"))])
 
 (defn- variables-section [plan]
   [(str "VARIABLES " (variables plan))
@@ -304,6 +327,7 @@
   ([machine laws state-schema]
    (try
      (let [plan (module-plan machine laws state-schema)]
+       (check-sequences-fields! plan)
        (check-collisions! plan)
        {:status :rendered :name (:name plan) :tla (module-text plan) :cfg (cfg-text plan)})
      (catch clojure.lang.ExceptionInfo e

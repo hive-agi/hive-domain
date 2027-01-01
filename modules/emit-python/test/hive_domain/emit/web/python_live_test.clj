@@ -185,6 +185,9 @@
    ["type(value.count) is not int or" ""]
    ["type(value.status) is not Status" "False"]
    ["type(value) is not State" "value is None"]
+   ;; a guard asked of a value outside its type
+   ["        validate_state(state) is None\n" "        True\n"]
+   ["and validate_bump_input(input) is None\n" "\n"]
    ;; the names of the wire
    ["OPEN = \"open\"" "OPEN = \"opened\""]
    ["{\"status\": self" "{\"state\": self"]

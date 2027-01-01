@@ -7,14 +7,42 @@
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
 
-(def ^:private DomainIndex
-  [:map [:state-domain set?] [:input-domain set?]])
+(def ^:private Compiled
+  "An expression beside a delay of the function it compiles to."
+  [:map [:expression :any] [:run [:fn delay?]]])
+
+(def DomainIndex
+  "What `domain-index` answers for one transition."
+  [:map
+   [:state-domain set?]
+   [:input-domain set?]
+   [:guard Compiled]
+   [:updates [:map-of :any Compiled]]])
+
+(defn- compiled
+  "The `Compiled` of `expression`: `compile` validates it at the first use."
+  [compile expression]
+  {:expression expression :run (delay (compile expression))})
+
+(defn- run
+  "The value of `expression` in `environment`: by the function of `entry` when
+   that was compiled from this very expression, else by `interpret`."
+  [entry interpret expression environment]
+  (if (and entry (identical? expression (:expression entry)))
+    (@(:run entry) environment)
+    (interpret expression environment)))
 
 (defn domain-index
-  "Hash sets of the transition's finite state and input domains. Build it once
-   where the transition is lowered and pass it to `enabled?`, `step` and
-   `in-state-domain?`, which then decide membership by lookup instead of
-   scanning the domain vectors.
+  "Hash sets of the transition's finite state and input domains, and its guard
+   and updates compiled. Build it once where the transition is lowered and pass
+   it to `enabled?`, `step` and `in-state-domain?`, which then decide membership
+   by lookup instead of scanning the domain vectors, and validate each
+   expression once instead of at every call.
+
+   Pass it with the transition it was built from. The domains of another
+   transition are not noticed: membership is then answered for the wrong one. A
+   guard or an update that is not the one the index was built from is noticed,
+   and is validated and read as itself.
 
    Membership is Clojure equality, as in the scan: each domain is poured into a
    fresh hash set, never kept as given, so a domain declared as a sorted set is
@@ -22,9 +50,14 @@
    a java.util collection equal to a member is found by the scan and not by the
    index (EDN never yields one). The index realises the whole domain when the
    transition is lowered."
-  [{:keys [state-domain input-domain]}]
+  [{:keys [state-domain input-domain updates] :as transition}]
   {:state-domain (into #{} state-domain)
-   :input-domain (into #{} input-domain)})
+   :input-domain (into #{} input-domain)
+   :guard (compiled expr/compile-predicate (declared/guard transition false))
+   :updates (into {}
+                  (map (fn [[field expression]]
+                         [field (compiled expr/compile-expression expression)]))
+                  updates)})
 
 (defn- member?
   "True when `value` is one of the transition's `role` domain values: a lookup
@@ -60,7 +93,8 @@
     (and (map? state)
          (member? transition index :state-domain state)
          (member? transition index :input-domain input)
-         (holds? (declared/guard transition false) {:state state :input input})))))
+         (run (:guard index) holds? (declared/guard transition false)
+              {:state state :input input})))))
 
 (defn moves
   "Every declared [transition-id input] pair in deterministic order."
@@ -72,11 +106,12 @@
 (defn- written
   "Field -> the value its update expression evaluates to, every expression
    read against the same pre-state. A fault stands in as its map."
-  [{:keys [updates]} state input]
+  [{:keys [updates]} index state input]
   (let [environment {:state state :input input}]
     (into {}
           (map (fn [[field expression]]
-                 [field (expr/evaluate expression environment)]))
+                 [field (run (get-in index [:updates field]) expr/evaluate
+                             expression environment)]))
           updates)))
 
 (defn step
@@ -95,7 +130,7 @@
   ([transition state input] (step transition nil state input))
   ([transition index state input]
    (when (enabled? transition index state input)
-     (let [changes (written transition state input)
+     (let [changes (written transition index state input)
            next-state (merge state changes)]
        (when (or (some expr/fault? (vals changes))
                  (in-state-domain? transition index next-state))
@@ -109,13 +144,16 @@
    the transition is closed under its steps. `step` answers such a pair with
    nil, which a caller that keeps only successors reads as no move, so
    whoever must refuse the declaration asks here. Lazy; the domain index is
-   built once for the product."
+   built and the guard validated once for the product, whose pairs are all
+   declared, so the guard alone enables them. A malformed guard throws at the
+   call, also when the product is empty."
   [{:keys [state-domain input-domain] :as transition}]
-  (let [index (domain-index transition)]
+  (let [index (domain-index transition)
+        guard-holds? (expr/compile-predicate (declared/guard transition false))]
     (for [state state-domain
           input input-domain
-          :when (enabled? transition index state input)
-          :let [next-state (merge state (written transition state input))]
+          :when (and (map? state) (guard-holds? {:state state :input input}))
+          :let [next-state (merge state (written transition index state input))]
           :when (not (in-state-domain? transition index next-state))]
       {:state state :input input :next next-state})))
 

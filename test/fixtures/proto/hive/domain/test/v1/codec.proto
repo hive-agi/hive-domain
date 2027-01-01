@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package hive.domain.test.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+
+// Codec fixture: every shape hive-domain.wire.plan has a JSON form for, each at
+// least once. Integers of every wire kind, with and without bounds of their
+// own, a float, text with and without bounds, presence of every sort, an enum
+// alone, optional, in a list and in a map, a message the same ways, an explicit
+// json_name and a name that proto's lowerCamelCase changes.
+enum CodecPhase {
+  CODEC_PHASE_UNSPECIFIED = 0;
+  CODEC_PHASE_DRAFT = 1;
+  CODEC_PHASE_LIVE_NOW = 2;
+}
+
+// Number 0 is a member here: no name ends with _UNSPECIFIED.
+enum CodecSide {
+  CODEC_SIDE_LEFT = 0;
+  CODEC_SIDE_RIGHT = 1;
+}
+
+message CodecMoney {
+  int64 minor_units = 1;
+  string currency_code = 2 [(buf.validate.field).string = {min_len: 3, max_len: 3}];
+}
+
+message CodecNumbers {
+  int32 any_int32 = 1;
+  sint32 any_sint32 = 2;
+  sfixed32 any_sfixed32 = 3;
+  uint32 any_uint32 = 4;
+  fixed32 any_fixed32 = 5;
+  int64 any_int64 = 6;
+  sint64 any_sint64 = 7;
+  sfixed64 any_sfixed64 = 8;
+  uint64 any_uint64 = 9;
+  fixed64 any_fixed64 = 10;
+  double ratio = 11;
+  int32 percent = 12 [(buf.validate.field).int32 = {gte: 0, lte: 100}];
+  int64 at_least_one = 13 [(buf.validate.field).int64.gte = 1];
+}
+
+message CodecOffer {
+  string offer_id = 1;
+  CodecMoney price = 2;
+  optional CodecMoney list_price = 3;
+  CodecPhase phase = 4;
+  optional CodecPhase next_phase = 5;
+  CodecSide side = 6;
+  bool paid = 7;
+  optional string note = 8;
+  optional int64 stock = 9;
+  optional int32 rank = 10 [(buf.validate.field).required = true];
+  google.protobuf.Timestamp placed_at = 11;
+  optional google.protobuf.Timestamp closed_at = 12;
+  repeated string tags = 13;
+  repeated CodecMoney lines = 14;
+  repeated CodecPhase history = 15;
+  repeated double weights = 16;
+  repeated int64 counts = 17;
+  map<string, double> features = 18;
+  map<string, string> labels = 19;
+  map<string, bool> flags = 20;
+  map<string, CodecMoney> by_shop = 21;
+  map<string, CodecPhase> phase_by_shop = 22;
+  string display_name = 23 [json_name = "customLabel"];
+  repeated google.protobuf.Timestamp seen_at = 24;
+}
+
+message CodecEmpty {}
+
+service CodecOfferService {
+  rpc PutOffer(CodecOffer) returns (CodecEmpty);
+  rpc CountOffers(CodecEmpty) returns (CodecNumbers);
+}

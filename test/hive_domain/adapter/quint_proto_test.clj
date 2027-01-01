@@ -129,52 +129,59 @@
                    label (by-kind (:lowered tally)) (by-kind (:refused tally))
                    (by-kind dropped))))
 
-(def ^:private expected-skips
-  "The fixtures that do not transpile, by name, with the reason. Anything else
-   that fails to transpile fails the test."
-  {"refused/inexpressible_guard.proto" :inexpressible-guard
-   "refused/invariant_states_unknown_field.proto" :unknown-field
-   "refused/orphan_guard.proto" :orphan-guard
-   "refused/streaming_bidi_transition.proto" :streaming
-   "refused/streaming_client_transition.proto" :streaming
-   "refused/streaming_transition.proto" :streaming
-   "refused/terminates_removed.proto" :terminates-removed
-   "refused/unbound_update.proto" :unbound-update})
+(def ^:private accepted-in-refused
+  "The fixtures under `refused/` that transpile, with the policies they do so
+   under: what is refused there is an override or a policy of another test."
+  {"refused/pv_r1_const_bound.proto" policies
+   "refused/pv_r1_override_required.proto" policies
+   "refused/pv_r1_override_rule.proto" policies
+   "refused/pv_r1_required_every_shape.proto" [:at-most-one]
+   "refused/pv_r2_empty_right_family.proto" policies
+   "refused/pv_r2_proto2_required.proto" policies
+   "refused/pv_r2_required_override.proto" policies
+   "refused/pv_r3_lone_arm.proto" [:at-most-one]
+   "refused/pv_r3_wrapper_empty.proto" policies
+   "refused/pv_r4_lengths_kept.proto" policies})
+
+(def ^:private runs
+  "`[file policy]` of every fixture under every policy."
+  (vec (for [file fixtures policy policies] [file policy])))
+
+(defn- expected?
+  "True when the fixture of a run is one that transpiles."
+  [[file policy]]
+  (or (not (str/starts-with? file "refused/"))
+      (contains? (set (accepted-in-refused file)) policy)))
+
+(defn- transpiles?
+  "False when the front end refuses the fixture of a run. A fixture protoc
+   itself rejects is broken, not refused, and throws."
+  [[file policy]]
+  (try (some? (spec-of file policy))
+       (catch clojure.lang.ExceptionInfo e
+         (if (= :hive-domain.proto/protoc (:error (ex-data e))) (throw e) false))))
+
+(def ^:private accepted
+  "The runs that transpile."
+  (delay (filterv transpiles? runs)))
+
+(deftest a-fixture-is-refused-exactly-when-it-is-filed-as-refused
+  (is (= [] (remove (set fixtures) (keys accepted-in-refused))))
+  (is (= [] (remove expected? @accepted)) "accepted, and filed as refused")
+  (is (= [] (remove (set @accepted) (filter expected? runs)))
+      "refused, and not filed as refused"))
 
 (deftest every-proto-fixture-lowers-to-a-module-quint-accepts
   (if-let [binary (quint-binary)]
-    (let [checked (atom 0)
-          skipped (atom [])]
+    (do
       (println (str "quint: " binary))
-      (println (str "fixtures: " (count fixtures) ", policies: " (mapv name policies)))
-      (doseq [file fixtures
-              policy policies]
-        (let [spec (try (spec-of file policy)
-                        (catch clojure.lang.ExceptionInfo e e))]
-          (if (instance? Throwable spec)
-            (do (swap! skipped conj file)
-                (println (format "  %s %s: transpile refused, %s"
-                                 file (name policy) (ex-message spec)))
-                (testing (str file " " (name policy) " transpiles")
-                  (is (contains? expected-skips file)
-                      (str file " refused to transpile and is not in expected-skips: "
-                           (ex-message spec)))))
-            (let [types (malli/types-of spec)
-                  tally (tally types)]
-              (swap! checked inc)
-              (report (str file " " (name policy)) tally (drops types))
-              (testing (str file " " (name policy))
-                (let [text (quint/module-text (module-name file policy) types)
-                      [code output] (check! binary text)]
-                  (is (zero? code)
-                      (str "quint typecheck exited " code ":\n" output))))))))
-      (println (str "modules typechecked: " @checked
-                    ", fixtures skipped: " (count (set @skipped))))
-      (testing "the counts the test reports are the ones it asserts"
-        (is (= 28 @checked) "22 fixtures less the 8 refused, under 2 policies")
-        (is (<= 8 (count (set @skipped))))
-        (is (every? expected-skips (set @skipped))
-            "only a fixture in expected-skips is skipped")))
-    (do (println (str "SKIP: no quint binary, set HIVE_QUINT or put quint on PATH, "
-                      (count fixtures) " fixtures not checked"))
-        (is true))))
+      (is (seq @accepted))
+      (doseq [[file policy] @accepted]
+        (testing (str file " " (name policy))
+          (let [types (malli/types-of (spec-of file policy))
+                [code output] (check! binary (quint/module-text (module-name file policy) types))]
+            (report (str file " " (name policy)) (tally types) (drops types))
+            (is (zero? code) (str "quint typecheck exited " code ":\n" output)))))
+      (println (str "modules typechecked: " (count @accepted) " of " (count runs) " runs")))
+    (println (str "SKIP: no quint binary, set HIVE_QUINT or put quint on PATH, "
+                  (count fixtures) " fixtures not checked"))))

@@ -701,6 +701,9 @@ func TestOrderV1CancelRefusesValuesOutsideTheType(t *testing.T) {
 		if _, _, err := OrderV1Cancel(c.s, c.in); err == nil {
 			t.Errorf("step accepts %+v, outside the type", c)
 		}
+		if OrderV1CancelEnabled(c.s, c.in) {
+			t.Errorf("Enabled holds for %+v, outside the type", c)
+		}
 	}
 }
 
@@ -720,6 +723,9 @@ func TestOrderV1PayRefusesValuesOutsideTheType(t *testing.T) {
 		if _, _, err := OrderV1Pay(c.s, c.in); err == nil {
 			t.Errorf("step accepts %+v, outside the type", c)
 		}
+		if OrderV1PayEnabled(c.s, c.in) {
+			t.Errorf("Enabled holds for %+v, outside the type", c)
+		}
 	}
 }
 
@@ -737,6 +743,9 @@ func TestOrderV1ShipRefusesValuesOutsideTheType(t *testing.T) {
 	} {
 		if _, _, err := OrderV1Ship(c.s, c.in); err == nil {
 			t.Errorf("step accepts %+v, outside the type", c)
+		}
+		if OrderV1ShipEnabled(c.s, c.in) {
+			t.Errorf("Enabled holds for %+v, outside the type", c)
 		}
 	}
 }

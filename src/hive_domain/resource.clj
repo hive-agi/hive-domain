@@ -16,6 +16,8 @@
      :limit    the limit it hit
      :raise    what a caller raises to give the check room
      :message  all three, in one line
+     :overrun  the report of the stage that ran past its bound, when that is
+               what stopped it (`hive-domain.stage/overrun`)
 
    Nothing here decides a verdict: a resource failure is always a refusal, it
    never turns into a pass, and it is never a refutation of the model.
@@ -155,14 +157,15 @@
         message (or (ex-message t) (str t))]
     (when-let [cause (cause-of t data message)]
       (let [{:keys [resource limit raise]} (describe cause data message)]
-        {:cause cause
-         :failure (failure-reasons cause)
-         :resource resource
-         :limit (str limit)
-         :raise raise
-         :message (str (name cause) ": " resource " exhausted at its limit ("
-                       limit "); what to raise: " raise
-                       "; the check did not judge the theorem")}))))
+        (cond-> {:cause cause
+                 :failure (failure-reasons cause)
+                 :resource resource
+                 :limit (str limit)
+                 :raise raise
+                 :message (str (name cause) ": " resource " exhausted at its limit ("
+                               limit "); what to raise: " raise
+                               "; the check did not judge the theorem")}
+          (:overrun data) (assoc :overrun (:overrun data)))))))
 
 (defn classify-message
   "The resource failure a kernel's rejection `message` names, or nil when the

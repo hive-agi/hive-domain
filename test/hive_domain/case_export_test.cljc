@@ -350,6 +350,18 @@
            (cases/sha256 "caixa")))
     (is (not= (cases/sha256 "caixa") (cases/sha256 "caixá")) "the UTF-8 bytes differ")))
 
+#?(:clj
+   (deftest the-sha256-is-the-one-of-the-host-at-every-length
+     (let [host (fn [^String text]
+                  (apply str "sha256:"
+                         (map #(format "%02x" %)
+                              (.digest (java.security.MessageDigest/getInstance "SHA-256")
+                                       (.getBytes text "UTF-8")))))
+           rng (java.util.Random. 20261228)]
+       (doseq [length (range 0 200)
+               :let [text (apply str (repeatedly length #(char (+ 32 (.nextInt rng 1000)))))]]
+         (is (= (host text) (cases/sha256 text)) (pr-str text))))))
+
 (deftest the-version-in-the-header-is-the-released-one
   (testing "the header names the version hive-domain.version read, never a literal"
     (is (= version/version cases/hive-domain-version))

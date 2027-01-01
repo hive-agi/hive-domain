@@ -129,6 +129,10 @@ jobs:
           clojure -M:test
           scripts/cljs-check.sh
 
+      # They need the optional autonomous library; `Test` runs without it.
+      - name: Autonomous tests
+        run: scripts/autonomous-tests.sh
+
       # The ^:kernel tests against the real kernel (alias :test-kernel). The
       # same list test.yml and staging-gate.yml run; a kernel test that skips
       # here is a test failure (see scripts/kernel-tests.sh), so no release is

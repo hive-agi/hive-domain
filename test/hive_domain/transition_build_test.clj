@@ -6,7 +6,8 @@
             [clojure.test.check.generators :as gen]
             [hive-domain.transition-build :as build]
             [hive-domain.transition-test :as fixture]
-            [hive-test.trifecta :refer [deftrifecta]]))
+            [hive-test.trifecta :refer [deftrifecta]]
+            [malli.core :as m]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -51,6 +52,18 @@
    :pred true?
    :num-tests 1})
 
+(deftest every-check-is-a-row-with-a-stable-id
+  (is (= [:input-type-declared :state-type-declared :machine-has-the-state
+          :inputs-in-type :states-in-type :domains-distinct :expressions-valid
+          :updates-cover-the-fields :states-share-their-fields :initial-in-domain
+          :steps-stay-in-domain]
+         (mapv :id @#'build/transition-checks)))
+  (is (= [:version-supported :provenance-matches :machine-shaped :initial-in-type
+          :laws-declared]
+         (mapv :id @#'build/artifact-checks)))
+  (is (every? #(= #{:id :holds? :error} (set (keys %)))
+              (concat @#'build/transition-checks @#'build/artifact-checks))))
+
 (deftest errors-follow-the-check-table-order
   (let [facts (transition-facts (assoc fixture/settlement-retry :input :settlement/missing)
                                 fixture/settlement-domain machine-id)]
@@ -61,6 +74,13 @@
 (def ^:private artifact-data
   (delay (edn/read-string (build/artifact machine-id fixture/settlement-retry
                                           fixture/settlement-domain))))
+
+(deftest a-context-holds-the-named-keys-and-no-other
+  (let [facts (transition-facts fixture/settlement-retry fixture/settlement-domain machine-id)
+        ctx (artifact-context @artifact-data fixture/settlement-domain)]
+    (doseq [[shape value] [[@#'build/TransitionFacts facts] [@#'build/ArtifactContext ctx]]]
+      (is (m/validate shape value))
+      (is (not (m/validate shape (assoc value :misspelt true)))))))
 
 (deftrifecta a-faithful-artifact-is-never-refused
   hive-domain.transition-build-test/artifact-refusal

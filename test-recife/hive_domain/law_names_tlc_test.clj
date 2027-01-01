@@ -34,6 +34,14 @@
     (is (= [{:subject {:machine fixture/machine :law :tank/low} :reason :tlc-violation}]
            (:failures bundle)))))
 
+(deftest a-model-check-prints-no-operator-dump
+  (let [artifact (domain/compile-domain fixture/two-lows)
+        verdict (atom nil)
+        printed (with-out-str
+                  (reset! verdict (:status ((recife-port/port) artifact fixture/machine))))]
+    (is (= :fail @verdict))
+    (is (= "" printed))))
+
 (defn- flag-spec
   "A flag that is set once and never cleared. Its one liveness law, of `kind`,
    names its state parameter `parameter` and claims that `from` leads to `to`."

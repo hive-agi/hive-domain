@@ -283,8 +283,8 @@
         proved (proof/prove! (domain/compile-domain spec) backend)
         report (get-in proved [:report :assurance :inductive id])
         fence (get report :outbound/fenced-start)]
-    (testing "the other laws are proven only under the fence, and name it"
-      (is (= #{{:status :open :obligations 14 :assumes-unproven [:outbound/fenced-start]}}
+    (testing "the other laws are proven again without the fence"
+      (is (= #{{:status :proven :obligations 14}}
              (set (vals (dissoc report :outbound/fenced-start))))))
     (is (= :open (:status fence)))
     ;; the kernel refuses the defect's step: :rejected :kernel-refused, never

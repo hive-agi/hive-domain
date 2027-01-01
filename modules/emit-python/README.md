@@ -35,7 +35,33 @@ What the module declares is in the docstring of `hive-domain.emit.web.python`. H
 the emitters work together is in
 [doc/core-emitters.md](../../doc/core-emitters.md).
 
-Tests, from the root of the repository:
+## Contracts of a wire plan
+
+`hive-domain.emit.wire.python` writes a plan of `hive-domain.wire.plan` as one module
+of the standard library: a frozen dataclass for each message, an enum for each enum, a
+strict codec, and for each service a `Protocol` with a client and a server over a
+transport function. It needs hive-domain 0.6.0 or later.
+
+```clojure
+(require '[hive-domain.emit.wire.python :as contracts]
+         '[hive-domain.wire.plan :as plan])
+
+(contracts/emit! (plan/plan spec) {:module 'shop_contracts.offers} "py/src")
+;; => {:status :emitted :emitter :python/contracts
+;;     :written ["py/src/shop_contracts/offers.py"] :gate {:host :python ..} ..}
+```
+
+```python
+offer = decode(Offer, text)          # an Offer, or Problem(path, reason)
+text = encode(offer)                 # checked on the way: a str, or a Problem
+client = OfferServiceClient(send)    # send(path, text) -> (status, body)
+send = OfferServiceServer(service)   # the same function, answered by a service
+```
+
+`emit!` writes the file only after python3 answered every case of
+`hive-domain.wire.vectors` for the plan.
+
+Tests, from the root of the repository. The tests of the contracts need `protoc`:
 
 ```sh
 clojure -M:test:emit-python -d modules/emit-python/test

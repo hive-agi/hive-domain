@@ -120,7 +120,7 @@
   (let [art (domain/compile-domain fixture/two-lows)
         ns-sym (#'recife-port/lowered-namespace machine)
         source (#'recife-port/lowered-source art machine ns-sym [])
-        model-spec (some #(when (and (seq? %) (= 'defn (first %)) (= 'model-spec (second %)))
+        model-spec (some #(when (and (seq? %) (= `defn (first %)) (= 'model-spec (second %)))
                             (last %))
                          (read-string (str "[" (subs source (.indexOf ^String source "(ns")) "]")))]
     (is (true? (:no-deadlock @#'recife-port/run-options)) "the port default skips deadlock")

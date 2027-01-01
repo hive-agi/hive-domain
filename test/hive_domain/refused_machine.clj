@@ -41,7 +41,21 @@
                         :subjects (mapv :subject errors)})))
      (domain/compile-unchecked domain options))))
 
+(def law-breaks
+  "The reasons `check` gives for a law that a reachable state or step breaks."
+  #{:reachable-violates-invariant :step-violates-law})
+
+(defn step-breaks-only
+  "`compiled` for a fixture whose only expected refusal is a step that breaks a
+   law: the machine stays in its domain and keeps every invariant."
+  [spec]
+  (compiled spec #{:step-violates-law}))
+
 (defn exits-only
-  "`compiled` for a fixture whose only expected refusals are domain exits."
-  ([spec] (compiled spec exit-only))
-  ([spec options] (compiled spec exit-only options)))
+  "`compiled` for a fixture whose expected refusals are domain exits, and the
+   laws the same defect breaks (`law-breaks`): which laws those are is what the
+   later layers measure. Any other refusal fails the fixture."
+  ([spec] (exits-only spec nil))
+  ([spec options]
+   (let [reasons (map :reason (:errors (domain/check spec)))]
+     (compiled spec (into exit-only (filter law-breaks) reasons) options))))

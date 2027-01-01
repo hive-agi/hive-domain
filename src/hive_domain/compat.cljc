@@ -40,7 +40,9 @@
             [hive-domain.schema :as hs]
             [malli.core :as m]
             [clojure.string :as str]
-            [hive-domain.compat.names :as names]))
+            [hive-domain.compat.names :as names]
+            [hive-domain.compat.call :as call]
+            [hive-domain.compat.discharge :as discharge]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -54,24 +56,66 @@
    `:params` is parameter name -> type id, as a law's `:params` is, or a bare
    vector of parameter NAMES for a side that declares no types (as
    `hive-domain.examples.refine`'s own `:params` is). A vector element is bound
-   with `untyped`, which names no schema and so places no bound.
+   with `untyped`, which names no schema and so places no bound. That id,
+   `:hive-domain/untyped`, is reserved: a side whose `:types` define it is refused
+   (`:reserved-type-id`).
    `:types` is the domain type table the bounds of those parameters are read
    from, and is optional; an id only one side defines means the same on both.
    `:output` is the type id of the result, as a method's is: a caller that
    names one asks for no other answer, so the provider has to name one too.
    `:frame` is the state a call may change; a caller without one holds nothing
-   unchanged. `:name` (or `:id`) names the side in the obligation ids.
+   unchanged. `:effect`, a map from a name of the state to what the call sets it
+   to, says that the call changes those names too, also one its `:frame` leaves
+   out; anything but a map is refused (`:effect-not-a-map`, with the `:side`).
+   `compatible?` trusts the `:frame`: a `:post` that changes a name neither the
+   `:frame` nor the `:effect` has makes a true answer wrong for a caller that holds
+   the name unchanged. To see it, put every name the `:post` changes into the
+   provider's `:frame`: the pair is then refused (`:frame-not-contained`).
+   `:name` (or `:id`) names the side in the obligation ids.
    `:param-map` is required variable -> provided variable, honoured by
    `compatibility-obligations` when its own `param-map` argument is absent.
 
    Everything without a type is read as an INTEGER: a parameter neither side
-   types, a result without an `:output`, a type id no table defines, and every
-   state variable, before the call (`:old/n`) and after it, since a contract has
-   no place for the type of a state variable. An answer about a state that holds
-   other values says nothing of them.
+   types, a result without an `:output`, and every state variable, before the
+   call (`:old/n`) and after it, since a contract has no place for the type of a
+   state variable. An answer about a state that holds other values says nothing
+   of them. An integer has no fields, so `[:get x :n]` of an x without a type is
+   refused (`:path-not-an-integer`, with the `:paths`), and with it every field of
+   a state variable. A type id that no table gives a `:schema` is refused
+   (`:undefined-type`), and so is a caller whose precondition is seen to hold for
+   no value of its types (`:no-possible-call`): a proof about it would hold for
+   every provider. It is
+   seen by enumeration, of each conjunct alone and of all together, so not where
+   a type has no finite bounds nor where more than 10000 valuations are needed
+   (`hive-domain.compat.call/valuation-limit`).
 
-   A parameter is not state: one that is in a `:frame`, or whose old value is
-   read, is refused."
+   A name is state when it is in a `:frame` or an `:effect`, or when its value
+   before the call appears in the contract: `:old/n` for `:n`; `:old.a/n` or
+   `:old/n` for `:a/n`. A parameter is not state: one that is, is refused
+   (`:parameter-is-state`), and so is one in the namespace `old`, `old.<ns>` or
+   `refine` (`:parameter-in-a-reserved-namespace`). Where a contract has two
+   variables called `n`, `:old/n` is refused (`:old-value-not-clear`): write
+   `:old.a/n`. A postcondition that does not say `:result` speaks of it by its
+   only name that is no parameter, no state and nothing else on the other side;
+   any other case is refused (`:result-not-clear`), with the `:side` and the
+   `:names`.
+
+   A provider whose promise is seen to hold for no values of its types is refused
+   (`:no-possible-end`), found as `:no-possible-call` is: whatever a caller wants
+   would follow from it. The parameters and the result are tried together, and
+   the 10000 valuations are those of both: n and a result in 0..99 each are
+   tried, in 0..100 each they are not. Refused as well is a provider that
+   promises another value for a parameter than the caller can give, since a
+   parameter does not change. One possible end is enough not to be refused: with
+   n in 0..3, a caller that gives n >= 1 and wants n >= 1 is met by a provider
+   that promises n <= 1. The promise can hold for the call n = 1 alone, and the
+   answer does not say so for n = 2 and n = 3.
+
+   Some pairs that fit are refused all the same: those that read a `:boolean`
+   field, a field of an `:enum` whose members are not all integers, an optional
+   field behind a guard such as `[:not= x.n nil]`, or a field of a map under
+   `[:schema ...]`, and some changes of a type, as from a required field to an
+   optional one in a map with a `:title`."
   [:map
    [:name {:optional true} :keyword]
    [:id {:optional true} :keyword]
@@ -106,18 +150,29 @@
    [:refusal {:optional true} :map]])
 
 (def Result
-  "What `check-compatibility` answers. `:compatible?` is true only when BOTH
-   obligations were discharged; `:open` names every obligation that was not.
-   `:undefined-types` are the type ids no table defines: the answer reads their
-   values as integers."
+  "What `check-compatibility` answers.
+
+   `:compatible?` is true only when BOTH obligations were proven, for every value
+   of the declared types; `:open` names every obligation that was not.
+   `:checked` says how they were judged, `:lowerable?` (under `:lower` only)
+   whether both can be put to a proof backend.
+
+   `:undefined-types` are the type ids no table defines, for which the pair is
+   refused. `:not-assumed-unchanged` are the state names the caller's
+   postcondition reads and the provider's `:frame` leaves out: the provider
+   does not change them, but the post half does not assume that, so a pair may
+   be open for it. State it in the provider's `:post`, as `n = old/n`."
   [:map {:closed true}
    [:compatible? :boolean]
+   [:checked {:optional true} [:enum :model :lower :proof]]
+   [:lowerable? {:optional true} :boolean]
    [:obligations [:map-of :qualified-keyword Obligation]]
    [:results [:map-of :qualified-keyword :map]]
    [:open [:vector :qualified-keyword]]
    [:counterexamples [:map-of :qualified-keyword :map]]
    [:unmapped {:optional true} [:vector :keyword]]
-   [:undefined-types {:optional true} [:vector :qualified-keyword]]])
+   [:undefined-types {:optional true} [:vector :qualified-keyword]]
+   [:not-assumed-unchanged {:optional true} [:vector :keyword]]])
 
 (def untyped
   "The binder type of a parameter a side declares by name alone (a vector
@@ -263,7 +318,8 @@
         ;; then stated of integers alone.
         (some (fn [{:keys [types params] :as table}]
                 (bounds/type-refusal types params encodings
-                                     (filterv #(typed? table %) (expr/read-paths expression))))
+                                     (filterv #(typed? table %)
+                                              (signature/paths-stated expression))))
               reads))))
 
 (defn- together
@@ -284,9 +340,10 @@
   (let [conclusion (together conclusion owed)
         read (sort (expr/variables-in [:implies premise conclusion]))
         expression [:implies (together premise (keep assumed read)) conclusion]
-        paths (mapv vector read)
-        encodings (select-keys (:encodings half) paths)
-        refusal (or (statement-refusal provided expression reads encodings) (:refusal half))]
+        encodings (select-keys (:encodings half) (mapv vector read))
+        paths (signature/paths-stated expression)
+        refusal (or (statement-refusal provided expression reads encodings) (:refusal half)
+                    (signature/field-refusal paths reads))]
     (cond-> {:law (obligation-id role required provided)
              :kind :compatibility
              :role role
@@ -300,15 +357,33 @@
       (seq encodings) (assoc :encodings encodings)
       refusal (assoc :reason :outside-the-ansatz-subset :refusal refusal))))
 
+(defn- answer-premise
+  "What may be assumed of the provider's answer: its postcondition and, of the
+   caller's precondition `pre` in the provider's names, the conjuncts over
+   parameters alone that bear on what `half`, the post half, states. A parameter
+   has one value before the call and after it; a state variable may have been
+   changed, so nothing is carried over for one."
+  [provided pre conclusion {:keys [reads owed encodings]}]
+  (let [post (post-of provided)
+        passed? (set (keys (:params provided)))
+        usable? (fn [conjunct]
+                  (and (every? passed? (expr/variables-in conjunct))
+                       (nil? (or (statement-refusal provided conjunct reads encodings)
+                                 (signature/field-refusal (signature/paths-stated conjunct)
+                                                          reads)))))]
+    (together post (call/kept pre usable?
+                              (expr/variables-in [:implies post (together conclusion owed)])))))
+
 (defn compatibility-obligations
   "The two obligations a provider must meet to be used where a caller requires
    its shape: `[:pre :post]`, in the order the pair is stated.
 
    The pre obligation is `required-pre` IMPLIED BY ... namely
    `(required-pre -> provided-pre)`; the post obligation is
-   `(provided-post -> required-post)`. The required side is renamed through
-   `param-map` (required variable -> provided variable) first, so two sides may
-   name their parameters differently.
+   `(provided-post -> required-post)`, whose premise also holds what the
+   caller's precondition says of the parameters it reads. The required side is
+   renamed through `param-map` (required variable -> provided variable) first,
+   so two sides may name their parameters differently.
 
    Each half is stated for the values that pass: the pre half reads a parameter
    under the caller's type, the post half the result under the provider's. Where
@@ -330,120 +405,25 @@
      (let [[required provided param-map] (canonical required provided param-map)
            map* (mapping required provided param-map)
            agreed (signature/agreement required provided #(get map* % %))
-           sides [required provided]]
-       [(obligation :pre sides [(rename (pre-of required) map*) (pre-of provided)]
-                    (:pre agreed))
-        (obligation :post sides [(post-of provided) (rename (post-of required) map*)]
-                    (:post agreed))]))))
+           sides [required provided]
+           pre (rename (pre-of required) map*)
+           post (rename (post-of required) map*)
+           premise (answer-premise provided pre post (:post agreed))]
+       [(obligation :pre sides [pre (pre-of provided)] (:pre agreed))
+        (obligation :post sides [premise post] (call/ending (:post agreed) premise))]))))
 
 ;; ------------------------------------------------------------- discharge
-
-#?(:clj
-   (defn- attempted
-     "`obligation` discharged by a real proof backend (`hive-domain.proof`)."
-     [backend obligation]
-     ((requiring-resolve 'hive-domain.proof/attempt) backend obligation)))
-
-(defn- holds? [expression state]
-  (true? (expr/evaluate expression state)))
-
-(defn- states
-  "Every map from `vars` to a value of its domain, in a stable order. A domain
-   that leaves a variable out is the default `-2..2`: a bounded check never
-   silently ranges over nothing."
-  [vars domain]
-  (let [domain (cond (fn? domain) domain
-                     (map? domain) #(get domain %)
-                     (sequential? domain) (constantly domain)
-                     (nil? domain) (constantly (range -2 3))
-                     :else (constantly nil))]
-    (reduce (fn [acc x] (for [s acc d (or (seq (domain x)) (range -2 3))] (assoc s x d)))
-            [{}] (sort vars))))
-
-(defn- refuting-state
-  "The first state over `domain` where `expression` does not hold, or nil."
-  [expression domain]
-  (first (remove #(holds? expression %) (states (expr/variables-in expression) domain))))
-
-(defn- unsupported-result
-  "The `:unsupported` result for `obligation`, keeping the reason and refusal
-   its statement carried. `:outside-the-ansatz-subset` when it carried none.
-   A refusal whose reason is the precise cause (`:unbound-variable`) is
-   reported by that reason, so a caller can tell the two apart."
-  [obligation]
-  (let [refusal (:refusal obligation)
-        precise (:reason refusal)]
-    (cond-> {:law (:law obligation)
-             :status :unsupported
-             :reason (if (and precise (not= :outside-the-ansatz-subset precise))
-                       precise
-                       (or (:reason obligation) :outside-the-ansatz-subset))}
-      refusal (assoc :refusal refusal))))
-
-(defn- checked
-  "`obligation` checked against `backend`: a proof backend through
-   `hive-domain.proof`, a bounded `:model` domain by enumeration (so a
-   refutation carries the state that broke it), otherwise the lowering alone —
-   which reports whether the obligation can be lowered at all and discharges
-   nothing.
-
-   An obligation its statement already refused (`:unsupported`) is never
-   reported `:proven`, whatever the backend: no lowering states the law, so a
-   bounded check passing proves that bounded check, not the law. It stays
-   `:unsupported`, keeping the reason and refusal its statement carried — a
-   proof backend is not asked to lower a law the statement already refused, so
-   the precise cause is not flattened into a lowering refusal. A state that
-   does break it is kept as a `:counterexample` beside that status, since a
-   refutation is sound even where a proof is not."
-  [backend obligation]
-  (let [expression (:expression obligation)
-        refused (= :unsupported (:status obligation))]
-    (cond
-      (and refused (contains? backend :model))
-      (cond-> (assoc (unsupported-result obligation) :checked :model)
-        (refuting-state expression (:model backend))
-        (assoc :counterexample (refuting-state expression (:model backend))))
-
-      refused (unsupported-result obligation)
-
-      (and backend (:prove backend))
-      #?(:clj (attempted backend obligation)
-         :cljs {:law (:law obligation) :status :unsupported
-                :reason :no-proof-backend})
-
-      (contains? backend :model)
-      (if-let [state (refuting-state expression (:model backend))]
-        {:law (:law obligation) :status :refuted :counterexample state}
-        {:law (:law obligation) :status :proven :checked :model})
-
-      (contains? backend :lower)
-      (let [refusal (expr/ansatz-refusal expression)]
-        (if refusal
-          (-> (unsupported-result obligation) (assoc :refusal refusal))
-          {:law (:law obligation) :status :lowered :checked :lower}))
-
-      :else
-      {:law (:law obligation) :status :unsupported :reason :no-backend})))
-
-(defn- undefined-types
-  "The type ids the two contracts name for a parameter or the result and neither
-   defines in its `:types`, sorted. Their values are read as integers."
-  [required provided]
-  (let [named (mapcat (fn [{:keys [params output]}] (cons output (vals (declared params))))
-                      [required provided])]
-    (->> named
-         (remove #(or (contains? #{nil untyped} %)
-                      (contains? (:types required) %)
-                      (contains? (:types provided) %)))
-         distinct sort vec)))
 
 (defn- remarks
   "What a report on the pair says beside its verdict, each key only when there
    is something to say."
   [required provided param-map]
-  (into {} (filter (comp seq val))
-        {:unmapped (unmapped required provided param-map)
-         :undefined-types (undefined-types required provided)}))
+  (let [[r p names] (canonical required provided param-map)
+        map* (mapping r p names)]
+    (into {} (filter (comp seq val))
+          {:unmapped (unmapped required provided (or param-map (:param-map required)))
+           :undefined-types (signature/undefined-types r p)
+           :not-assumed-unchanged (signature/unframed r p #(get map* % %))})))
 
 (defn- counterexamples
   "Obligation id -> the state that broke it, for each of `results` with one."
@@ -453,57 +433,50 @@
         results))
 
 (defn check-compatibility
-  "Discharge both obligations of `required` against `provided` through
-   `backend`, by obligation id.
+  "Judge both obligations of `required` against `provided` through `backend`, by
+   obligation id. `:checked` says how, and only a proof makes a pair
+   `:compatible?`:
 
-   `backend` is one of:
+     {:prove f :verify g}  `:proof`: a `hive-domain.proof` backend; only a
+                           kernel-verified certificate is `:proven`, and a
+                           refutation keeps the counterexample the backend gave.
+     {:model domain}       `:model`: enumeration of `domain`, a collection of
+                           values, a variable -> values function, or a map;
+                           variables it leaves out range over -2..2. A half is
+                           `:refuted`, with the state as counterexample, or
+                           `:checked`: this domain holds no such state. It is
+                           `:unsupported` (`:assertion-not-evaluated`) when a
+                           state lacks a field that has to be compared.
+     {:lower true}         `:lower`: the lowering alone. A half is `:lowered` or
+                           `:unsupported`, and `:lowerable?` says whether both
+                           can be put to a proof backend.
 
-     {:prove f :verify g}  a `hive-domain.proof` backend; only a kernel-verified
-                           certificate is `:proven`, and a refutation keeps the
-                           counterexample the backend gave.
-     {:model domain}       a bounded check by enumeration, `domain` a collection
-                           of values, a variable -> values function, or a map;
-                           variables it leaves out range over -2..2. A state
-                           where an obligation fails is the counterexample.
-     {:lower true}         the lowering alone: `:lowered` or `:unsupported`,
-                           nothing proven.
-
-   An obligation its statement refused (`:unsupported`: outside the Ansatz
-   subset, or reading a variable the provider declares nothing of) is never
-   counted discharged, whatever the backend — a proof backend is not asked to
-   lower a law the statement already refused. Enumeration proves the
-   enumeration; the law the obligation states may be a weaker thing than what
-   the theorem would have said, so the obligation stays open, `:unsupported`,
-   and names its reason — unless the enumeration refutes it, which outranks it.
-
-   `:compatible?` is true only when EVERY obligation is `:proven` (or
-   `:lowered`, under `:lower`) and none is open. `:open` names the rest.
-
-   `:undefined-types` lists the type ids neither side defines. The answer holds
-   only if their values are integers: that is how they were read."
+   An obligation its statement refused is `:unsupported` with the reason,
+   whatever the backend (`discharge/judged`). `:open` names every obligation
+   that is not `:proven`. See `Result` for the other keys."
   ([backend required provided] (check-compatibility backend required provided nil))
   ([backend required provided param-map]
    (let [obligations (compatibility-obligations required provided param-map)]
      (if (map? obligations)
        (assoc obligations :compatible? false :open [] :results {} :counterexamples {})
-       (let [by-id (into {} (map (juxt :law identity)) obligations)
-             results (into {} (map (fn [o] [(:law o) (checked backend o)])) obligations)
-             passing? (if (contains? backend :lower)
-                        #(#{:proven :lowered} (:status %))
-                        #(= :proven (:status %)))
-             open (->> obligations
-                       (map :law)
-                       (filter #(not (passing? (get results %))))
-                       vec)]
+       (let [results (into {} (map (juxt :law #(discharge/judged backend %))) obligations)
+             having (fn [status] (filterv #(= status (:status (get results %)))
+                                          (map :law obligations)))
+             open (into [] (comp (map :law) (remove (set (having :proven)))) obligations)
+             checked (discharge/kind backend)]
          (merge {:compatible? (empty? open)
-                 :obligations by-id
+                 :obligations (into {} (map (juxt :law identity)) obligations)
                  :results results
                  :open open
                  :counterexamples (counterexamples results)}
+                (when checked {:checked checked})
+                (when (= :lower checked)
+                  {:lowerable? (= (count obligations) (count (having :lowered)))})
                 (remarks required provided param-map)))))))
 
 (defn compatible?
-  "True when `check-compatibility` discharged every obligation of `backend`."
+  "True when `backend` proved both obligations (`check-compatibility`): never
+   under `:model` or `:lower`."
   ([backend required provided] (compatible? backend required provided nil))
   ([backend required provided param-map]
    (true? (:compatible? (check-compatibility backend required provided param-map)))))

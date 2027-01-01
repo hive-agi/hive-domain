@@ -90,7 +90,8 @@
     "The transitions, each also a function of state and input with the same answer:"]
    (map transition-line transitions)
    ["For a transition t, t-refusal answers the refusal id or nil, and t-enabled a"
-    "boolean. Those two and the invariants expect values of their types."
+    "boolean, false for a state or an input outside its type. t-refusal and the"
+    "invariants expect values of their types."
     ""
     (str (:validate-name state-record) " and its siblings answer nil for a value of the type, else the")
     "first problem, so nil is the good answer:"
@@ -163,9 +164,17 @@
               (cond-text (map (fn [{:keys [refusal text]}] [(call "not" text) (str refusal)])
                               checks)))))
 
-(defn- enabled-text [{:keys [id refusal-name enabled-name]}]
-  (function enabled-name [(str "True when the guard of " id " holds.")] ["state*" "input*"]
-            (call "nil?" (call refusal-name "state*" "input*"))))
+(defn- enabled-text
+  "True only for values of the types: the refusal alone would answer nil, so
+   true, for a missing value that no guard conjunct reads."
+  [state-record {:keys [id refusal-name enabled-name input-record]}]
+  (function enabled-name
+            [(str "True when the guard of " id " holds. False for a value outside its type.")]
+            ["state*" "input*"]
+            (call "and" (str/join "\n       "
+                                  [(call "nil?" (call (:validate-name state-record) "state*"))
+                                   (call "nil?" (call (:validate-name input-record) "input*"))
+                                   (call "nil?" (call refusal-name "state*" "input*"))]))))
 
 (defn- next-text [updates]
   (if (seq updates)
@@ -196,7 +205,8 @@
                                "        {:outcome :ok :next next*}))"])]]))))
 
 (defn- transitions-section [{:keys [state-record transitions]}]
-  (mapcat (juxt refusal-text enabled-text (partial transition-text state-record)) transitions))
+  (mapcat (juxt refusal-text (partial enabled-text state-record)
+                (partial transition-text state-record)) transitions))
 
 (defn- step-section [{:keys [transitions]}]
   [(function "step"

@@ -268,10 +268,10 @@
 ;; ------------------------------------------------------------- evaluation
 
 (defn- evaluate-list
-  "Evaluate `expressions` through `eval`, the first fault short-circuiting."
-  [eval expressions environment]
+  "Evaluate `expressions` through `interpret`, the first fault short-circuiting."
+  [interpret expressions environment]
   (reduce (fn [acc expression]
-            (let [value (eval expression environment)]
+            (let [value (interpret expression environment)]
               (if (fault? value) (reduced value) (conj acc value))))
           [] expressions))
 
@@ -283,16 +283,16 @@
     (fault :not-a-collection {:operator op :value value})))
 
 (defn- count-value
-  [args environment eval]
-  (let [value (eval (first args) environment)]
+  [args environment interpret]
+  (let [value (interpret (first args) environment)]
     (cond
       (fault? value) value
       :else (let [checked (sequential-value value :count)]
               (if (fault? checked) checked (count checked))))))
 
 (defn- nth-value
-  [args environment eval]
-  (let [evaluated (evaluate-list eval args environment)]
+  [args environment interpret]
+  (let [evaluated (evaluate-list interpret args environment)]
     (if (fault? evaluated)
       evaluated
       (let [[coll i] evaluated
@@ -325,8 +325,8 @@
           :else (recur (next remaining) undecided?)))
       (if undecided? nil identity))))
 
-(defn- quantifier-members [parsed op environment eval]
-  (let [args (evaluate-list eval (binder-sources parsed) environment)]
+(defn- quantifier-members [parsed op environment interpret]
+  (let [args (evaluate-list interpret (binder-sources parsed) environment)]
     (cond
       (fault? args) args
       (= :range (:kind parsed)) (apply range-members args)
@@ -336,23 +336,23 @@
 (defn- quantified-value
   "Evaluate the bounded quantifier `op` on its `[binder-vector body]`, or a
    fault."
-  [op [binder-vector body] environment eval]
+  [op [binder-vector body] environment interpret]
   (let [parsed (binder binder-vector)]
     (if (:refusal parsed)
       (fault :malformed-binder {:operator op :binder binder-vector})
-      (let [members (quantifier-members parsed op environment eval)
+      (let [members (quantifier-members parsed op environment interpret)
             name (:name parsed)
             every? (= :every op)]
         (if (fault? members)
           members
           (quantify (:values members)
-                    (fn [element] (eval body (assoc environment name element)))
+                    (fn [element] (interpret body (assoc environment name element)))
                     (if every? false true)
                     (if every? true false)))))))
 
 (defn evaluate
   "Interpret the collection application `op` on `args` in `environment`,
-   through `eval` (the expression evaluator, answering a fault map or a
+   through `interpret` (the expression evaluator, answering a fault map or a
    value). Returns the value or a typed fault:
      :not-a-collection    a collection operator applied to a non-sequential
      :non-integer-index   an `:nth` index that is not an integer
@@ -360,11 +360,11 @@
      :non-integer-bound   a range bound that is not an integer
      :malformed-binder    a binder vector that is neither `[x c]` nor
                           `[k lo hi]`"
-  [op args environment eval]
+  [op args environment interpret]
   (case op
-    :count (count-value args environment eval)
-    :nth (nth-value args environment eval)
-    (:every :some) (quantified-value op args environment eval)))
+    :count (count-value args environment interpret)
+    :nth (nth-value args environment interpret)
+    (:every :some) (quantified-value op args environment interpret)))
 
 (defn member?
   "Expr membership of a value. Vectors and lists contain elements, not
@@ -412,26 +412,31 @@
 ;; ------------------------------------------------------------- unrolling
 
 (defn quantifier-form
-  "Checked Clojure shared by both emitters. Sources lower in the outer scope;
-   only the fold step reads the independently generated local."
-  [[op binder-vector body] bindings emit]
+  "Checked Clojure shared by both emitters. Source positions precede the
+   body position; only the body gains the fresh, position-derived local. It is
+   no symbol of any form in `bindings`."
+  [[op binder-vector body] bindings path emit]
   (let [{:keys [name kind refusal] :as parsed} (binder binder-vector)
-        bound (gensym "element")]
+        stem (str "element__" (str/join "_" path))
+        occupied (into #{} (filter symbol?) (tree-seq coll? seq (vec (vals bindings))))
+        bound (first (remove occupied (map symbol (iterate #(str % "_") stem))))]
     (when refusal
       (throw (ex-info "Malformed binder" {:reason refusal :binder binder-vector})))
-    (let [sources (mapv #(emit bindings %) (binder-sources parsed))
-          members (list* `checked-collection (if (= kind :range) :range op) sources)]
-      `(kleene-fold ~op ~members (fn [~bound] ~(emit (assoc bindings name bound) body))))))
+    (let [sources (mapv #(emit bindings (conj path %1) %2)
+                        (range) (binder-sources parsed))
+          members (list* `checked-collection (if (= kind :range) :range op) sources)
+          step (emit (assoc bindings name bound) (conj path (count sources)) body)]
+      `(kleene-fold ~op ~members (fn [~bound] ~step)))))
 
 (defn operator-form
   "Shared Clojure form for checked collection operations and nil-aware logic.
-   `emit` lowers one operand. The thunks keep Boolean short-circuiting."
+   `emit` lowers an operand at its index. Thunks retain short-circuiting."
   [[op & args] emit]
   (case op
-    (:count :nth) (list* `checked-collection op (mapv emit args))
-    :in (list* `member? (mapv emit args))
-    (:and :or) `(kleene-operands ~op ~(mapv (fn [arg] `(fn [] ~(emit arg))) args))
-    :implies `(if ~(emit (first args)) (consequent-value ~(emit (second args))) true)))
+    (:count :nth) (list* `checked-collection op (mapv emit (range) args))
+    :in (list* `member? (mapv emit (range) args))
+    (:and :or) `(kleene-operands ~op ~(mapv (fn [i arg] `(fn [] ~(emit i arg))) (range) args))
+    :implies `(if ~(emit 0 (first args)) (consequent-value ~(emit 1 (second args))) true)))
 
 (defn- literal-sequential
   "The sequential value `expression` is statically, or `::none`. Only a

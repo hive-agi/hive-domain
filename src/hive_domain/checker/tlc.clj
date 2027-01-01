@@ -13,7 +13,8 @@
 
    A refused property is reported `:violated` and the properties the run did
    not reach are `:not-proven`, never `:holds`: TLC stops at the first
-   violation. A run that gave no verdict is `:error`. A checker that cannot
+   violation. So is a requested id that is no invariant and no liveness law of
+   the machine, such as a misspelt one or a step law: TLC is not given it. A run that gave no verdict is `:error`. A checker that cannot
    run at all — recife or hive-recife absent, or no classes directory — is
    `:unavailable`."
   (:require [clojure.java.io :as io]
@@ -22,7 +23,8 @@
             [hive-domain.model :as model]
             [hive-domain.recife-port :as recife-port]
             [hive-domain.tools :as tools]
-            [malli.core :as m])
+            [malli.core :as m]
+            [hive-domain.lasso :as lasso])
   (:import [java.io File]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -70,16 +72,17 @@
   "The law ids the run's counterexample names, through the lowering's
    component table: the reported name is munged into a TLA+ identifier, so the
    table is keyed by identifier, as `hive-domain.prove/attribution` keys it. A
-   name the table does not hold is not a law."
+   name the table does not hold is not a law. TLC does not name the law an
+   endless run refutes: those are the temporal laws that are false on it."
   [{:keys [machine machine-id]} result]
-  (let [table (into {}
+  (let [plan (model/plan (get-in machine [:machines machine-id]))
+        table (into {}
                     (map (fn [[component law]] [(names/identifier component) law]))
-                    (:component->law
-                     (names/table (names/plan-law-ids
-                                   (model/plan (get-in machine [:machines machine-id]))))))
+                    (:component->law (names/table (names/plan-law-ids plan))))
         named (get-in result [:details :trace-info :violation :name])]
-    (into #{} (keep (fn [n] (when-let [law (get table (names/identifier (name n)))] law)))
-          [named])))
+    (into (set (lasso/refuted-laws (:liveness plan) (get-in result [:details :counterexample])))
+          (keep (fn [n] (when-let [law (get table (names/identifier (name n)))] law)))
+          (when named [named]))))
 
 (defn- detail
   [{:keys [details]}]
@@ -91,14 +94,20 @@
 
 (defn- rows
   "One result per requested property. `violated` are the laws the trace names:
-   a run that refuted some law answered nothing about the rest."
-  [request violated result]
-  (let [refusal (when result (detail result))]
+   a run that refuted something answered nothing about the rest, also when what
+   it refuted is no law (a deadlock). An id the plan does not lower is a law TLC
+   was not given: no run says anything about it."
+  [{:keys [machine machine-id] :as request} violated result]
+  (let [refuted? (= :fail (:status result))
+        refusal (when refuted? (detail result))
+        given (set (plan-properties machine machine-id))]
     (mapv (fn [id]
             (cond
               (contains? violated id) (checker/result id :violated refusal)
-              (seq violated) (checker/result id :not-proven
-                                             "not reached: TLC stops at the first violation")
+              (not (contains? given id)) (checker/result id :not-proven
+                                                         "no such law in the plan of the machine")
+              refuted? (checker/result id :not-proven
+                                       "not reached: TLC stops at the first violation")
               :else (checker/result id :holds)))
           (properties request))))
 

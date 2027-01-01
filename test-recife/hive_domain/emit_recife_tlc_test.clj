@@ -1,6 +1,6 @@
 (ns hive-domain.emit-recife-tlc-test
   "Run from a warm :recife-test REPL started after `mkdir -p classes`."
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [hive-domain.core :as domain]
             [hive-domain.emit.recife :as emit]
             [hive-domain.fs :as fs]
@@ -25,10 +25,10 @@
    :state :recife-fixture/state
    :input :recife-fixture/move
    ;; These are input values, not code to evaluate when the model is loaded.
-   :input-domain '[forward (back to zero)]
+   :input-domain '[forward [back to zero]]
    :state-domain (mapv #(hash-map :recife-fixture/position %) (range 3))
    :guard [:= [:var :input]
-           [:if [:< position-expr 2] [:literal 'forward] [:literal '(back to zero)]]]
+           [:if [:< position-expr 2] [:literal 'forward] [:literal '[back to zero]]]]
    :updates {:recife-fixture/position [:if [:< position-expr 2] [:+ position-expr 1] 0]}})
 
 (defn- fixture-spec [declaration]
@@ -114,7 +114,7 @@
   (let [spec (-> (fixture-spec (assoc advance-declaration :fairness :weak))
                  (assoc-in [:machines machine-id :transitions :recife-fixture/reset]
                            (assoc advance-declaration :id :recife-fixture/reset
-                                  :input-domain '[(back to zero)] :fairness :strong))
+                                  :input-domain '[[back to zero]] :fairness :strong))
                  (assoc-in [:laws :recife-fixture/response]
                            {:kind :leads-to :when [:= position-expr 0] :assert [:= position-expr 2]})
                  (assoc-in [:laws :recife-fixture/recur]
@@ -124,8 +124,11 @@
         emitted (emit-and-load! :temporal spec)
         result (check-model! emitted)]
     (is (m/validate recife-schema/ModelSpec emitted))
-    (is (= [:recife.fairness/weakly-fair :recife.fairness/weakly-fair :recife.fairness/strongly-fair]
-           (into [] (mapcat #(map :recife/fairness (:operators %))) (:components emitted))))
+    (is (= [:weak :weak :strong]
+           (into [] (comp (filter #(= :recife.core/Fairness (type %))) (map :property))
+                 (:components emitted))))
+    (is (not-any? :recife/fairness (mapcat :operators (:components emitted)))
+        "recife's own fairness compares the move record its VIEW hides")
     (is (= :ok (:trace result)) (pr-str result))
     (is (= 3 (:distinct-states result)) (pr-str result))))
 
@@ -289,6 +292,53 @@
         result (check-with-opts! (emit-and-load! :job-stuck-elsewhere spec emit-dead-end!))]
     (is (= :deadlock (violation result)) (pr-str result))
     (is (= {:job/done true :job/level 0}
+           (select-keys (:hive-domain/state (second (peek (:trace result)))) [:job/done :job/level]))
+        (pr-str result))))
+
+(defn- fair-job-spec
+  "`job-spec` ending at done, `law` its one liveness law, the transitions in
+   `fair` weakly fair."
+  [fair law]
+  (let [machine [:machines :job/run]
+        law (merge {:params {:state :job/state} :targets #{:recife}} law)]
+    (reduce (fn [spec id] (assoc-in spec (conj machine :transitions id :fairness) :weak))
+            (-> (job-spec done-expr)
+                (assoc-in [:laws :job/law] law)
+                (assoc-in (conj machine :liveness) [:job/law]))
+            fair)))
+
+(def ^:private lasso #{:stuttering :back-to-state})
+
+(deftest a-terminal-state-meets-the-liveness-laws-that-hold-at-it-for-ever
+  (doseq [[fixture law]
+          [[:job-fair-eventually {:kind :liveness :assert done-expr}]
+           [:job-fair-response {:kind :leads-to :when [:= level-expr 0] :assert done-expr}]
+           [:job-fair-recurs {:kind :always-eventually :assert done-expr}]]]
+    (testing (str (:kind law))
+      (let [emitted (emit-and-load! fixture (fair-job-spec [:job/step :job/finish] law))
+            result (check-with-opts! emitted)]
+        (is (= {:no-deadlock false} (:opts emitted)))
+        (is (= :ok (:trace result)) (pr-str result))
+        (is (= 4 (:distinct-states result)) (pr-str result))))))
+
+(deftest a-terminal-state-refutes-the-liveness-laws-that-fail-at-it
+  (doseq [[fixture law]
+          [[:job-fair-restart {:kind :leads-to :when done-expr :assert [:= level-expr 0]}]
+           [:job-fair-level-recurs {:kind :always-eventually :assert [:= level-expr 0]}]]]
+    (testing (str (:kind law))
+      (let [result (check-with-opts!
+                    (emit-and-load! fixture (fair-job-spec [:job/step :job/finish] law)))]
+        (is (contains? lasso (violation result)) (pr-str result))
+        (is (true? (:job/done (:hive-domain/state (second (peek (:trace result))))))
+            (pr-str result))))))
+
+(deftest a-declared-terminal-state-is-not-reached-without-fairness
+  ;; :terminal accepts an end; it does not promise one.
+  (let [result (check-with-opts!
+                (emit-and-load! :job-unfair-finish
+                                (fair-job-spec [:job/step] {:kind :liveness :assert done-expr})))]
+    (is (contains? lasso (violation result)) (pr-str result))
+    (is (= {:job/done false :job/level 2}
            (select-keys (:hive-domain/state (second (peek (:trace result)))) [:job/done :job/level]))
         (pr-str result))))
 

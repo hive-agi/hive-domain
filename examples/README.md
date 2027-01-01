@@ -18,6 +18,7 @@ top of its file that explains the model and what the proofs do not cover.
 | Example | What it models |
 |---|---|
 | [todo.cljc](hive_domain/examples/todo.cljc) | A todo list with a limit, where an id is never used twice. |
+| [todo_n.cljc](hive_domain/examples/todo_n.cljc) | The same list for any number of entries: one theorem, proven by induction in the kernel. It says that the limit holds, that the two counters are right, and that the next id is the number of entries plus one. It is written for this machine; `prove` does not make it. Two things are tested, not proven: that the Clojure function `step` takes the steps of the theorem, and that the example takes the same steps as the three-slot `todo.cljc`. |
 | [caixa.cljc](hive_domain/examples/caixa.cljc) | A cash register. A payment request that is sent twice counts once. (*Caixa* is Portuguese for cash register.) |
 | [parcela.cljc](hive_domain/examples/parcela.cljc) | The life of an installment. Once it is paid it stays paid. (*Parcela* is Portuguese for installment.) |
 | [outbound.cljc](hive_domain/examples/outbound.cljc) | A queue of outgoing messages with a limit and retries. |

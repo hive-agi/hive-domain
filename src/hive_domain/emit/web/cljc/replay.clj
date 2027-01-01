@@ -106,15 +106,18 @@
 
 (defn- invalid-rows
   "The transition `t` and `step` answer the problem of a state or an input
-   outside its type, the state first."
-  [core state-record {:keys [id name input-record]}]
+   outside its type, the state first, and the guard does not hold there."
+  [core state-record {:keys [id name enabled-name input-record]}]
   (for [[part args problem]
         (concat (for [[state problem] (violations state-record)]
                   [:state [state (base-value input-record)] problem])
                 (for [[input problem] (violations input-record)]
                   [:input [(base-value state-record) input] problem]))
-        [fn-name all-args] [[name args] ["step" (cons id args)]]]
-    (asked core fn-name all-args {:outcome :invalid :part part :problem problem})))
+        :let [invalid {:outcome :invalid :part part :problem problem}]
+        [fn-name all-args answer] [[name args invalid]
+                                   ["step" (cons id args) invalid]
+                                   [enabled-name args false]]]
+    (asked core fn-name all-args answer)))
 
 (defn- machine-rows [core {:keys [initial state-record]}]
   [(row "initial" initial #(core "initial"))

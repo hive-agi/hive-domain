@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package caixa;
 
+import "buf/validate/validate.proto";
 import "hive/domain/v1/options.proto";
 
 enum Status {
@@ -12,25 +13,25 @@ enum Status {
 }
 
 message Movement {
-  int64 amount = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 1, :max 2}]"];
+  int64 amount = 1 [(buf.validate.field).int64 = {gte: 1, lte: 2}];
 }
 
 message NoInput {
 }
 
 message Request {
-  int64 request = 1 [(hive.domain.v1.domain_schema) = "[:int {:min 1, :max 2}]"];
-  int64 amount = 2 [(hive.domain.v1.domain_schema) = "[:int {:min 1, :max 2}]"];
+  int64 request = 1 [(buf.validate.field).int64 = {gte: 1, lte: 2}];
+  int64 amount = 2 [(buf.validate.field).int64 = {gte: 1, lte: 2}];
 }
 
 message State {
   Status status = 1;
-  int64 applied_1 = 2 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 2}]"];
-  int64 total_1 = 3 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 4}]"];
-  int64 applied_2 = 4 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 2}]"];
-  int64 total_2 = 5 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 2}]"];
-  int64 balance = 6 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 4}]"];
-  int64 balance_at_close = 7 [(hive.domain.v1.domain_schema) = "[:int {:min 0, :max 4}]"];
+  int64 applied_1 = 2 [(buf.validate.field).int64 = {gte: 0, lte: 2}];
+  int64 total_1 = 3 [(buf.validate.field).int64 = {gte: 0, lte: 4}];
+  int64 applied_2 = 4 [(buf.validate.field).int64 = {gte: 0, lte: 2}];
+  int64 total_2 = 5 [(buf.validate.field).int64 = {gte: 0, lte: 2}];
+  int64 balance = 6 [(buf.validate.field).int64 = {gte: 0, lte: 4}];
+  int64 balance_at_close = 7 [(buf.validate.field).int64 = {gte: 0, lte: 4}];
 }
 
 service Machine {

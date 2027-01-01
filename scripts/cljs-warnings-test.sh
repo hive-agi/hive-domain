@@ -79,6 +79,18 @@ check "a WARNING line with no location" fail \
   "$real8
 WARNING: something went wrong"
 
+closure=com.google.javascript.jscomp.jarjar.com.google.protobuf.UnsafeUtil
+check "what Java 24 says about the Closure compiler" pass \
+  '^cljs-check: 0 warning\(s\) in this repository; 0 known' \
+  "WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by $closure (file:/m2/closure-compiler.jar)
+WARNING: Please consider reporting this to the maintainers of class $closure
+WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release" "$work/empty.txt"
+
+check "the same from another library" fail \
+  '^cljs-check: FAILED: 1 warning\(s\) in this repository \(1 without a location\)' \
+  "WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by other.Lib (file:/m2/other.jar)" "$work/empty.txt"
+
 printf '%s\n' 'hive_foo/gone.cljc|No such namespace: fixed.long.ago|hive-foo|00000000000000-00000000' \
   >>"$work/stale.txt"
 cat "$work/known.txt" >>"$work/stale.txt"

@@ -294,3 +294,29 @@
     (is (= {:status :unsupported :reason :literal-outside-encoding
             :part [:update :ok] :value nil}
            (select-keys (step :boolean nil) [:status :reason :part :value])))))
+
+(def four-valued-coverage
+  "A `:case` coverage goal over two enums of four values, whose guards mix `:=`
+   and `:in`."
+  (let [members [:ok :blank :too-long :unknown-id]
+        verdict [:get [:var :state] :verdict]
+        g [:get [:var :state] :g]
+        covered [:or [:= g :ok] [:in g #{:blank :too-long}] [:= g :unknown-id]]]
+    {:law :demo/coverage :status :ready-to-lower
+     :expression [:implies true
+                  [:or [:and [:= verdict :ok] covered]
+                   [:and [:in verdict #{:blank :too-long}] covered]
+                   [:and [:= verdict :unknown-id] covered]]]
+     :encodings {[:state :verdict] members
+                 [:state :g] members}}))
+
+(deftest a-four-valued-enum-coverage-lowers-to-a-linear-size-theorem
+  (let [{:keys [status prop]} (lower/lower four-valued-coverage)
+        forms (count (filter coll? (tree-seq coll? seq prop)))]
+    (is (= :lowered status))
+    (testing "the theorem has one part per branch and member, not one per combination"
+      (is (<= forms 80) (str "prop forms: " forms)))
+    (testing "every code assignment of both enums satisfies the theorem"
+      (doseq [v (range 4) gv (range 4)]
+        (is (true? (surface-holds? prop {'state_verdict v 'state_g gv}))
+            (str [v gv]))))))

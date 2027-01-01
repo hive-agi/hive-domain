@@ -13,7 +13,8 @@
      :counter/bump  bump, input checked by validate-bump-input
      :counter/close  close, input checked by validate-bump-input
    For a transition t, t-refusal answers the refusal id or nil, and t-enabled a
-   boolean. Those two and the invariants expect values of their types.
+   boolean, false for a state or an input outside its type. t-refusal and the
+   invariants expect values of their types.
 
    validate-state and its siblings answer nil for a value of the type, else the
    first problem, so nil is the good answer:
@@ -78,9 +79,11 @@
     :counter/positive-step))
 
 (defn bump-enabled
-  "True when the guard of :counter/bump holds."
+  "True when the guard of :counter/bump holds. False for a value outside its type."
   [state* input*]
-  (nil? (bump-refusal state* input*)))
+  (and (nil? (validate-state state*))
+       (nil? (validate-bump-input input*))
+       (nil? (bump-refusal state* input*))))
 
 (defn bump
   "Takes the step :counter/bump; answers as step does."
@@ -107,9 +110,11 @@
     :hive-domain.emit.web/unnamed))
 
 (defn close-enabled
-  "True when the guard of :counter/close holds."
+  "True when the guard of :counter/close holds. False for a value outside its type."
   [state* input*]
-  (nil? (close-refusal state* input*)))
+  (and (nil? (validate-state state*))
+       (nil? (validate-bump-input input*))
+       (nil? (close-refusal state* input*))))
 
 (defn close
   "Takes the step :counter/close; answers as step does."

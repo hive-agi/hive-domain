@@ -5,7 +5,8 @@
             [hive-domain.emit.recife :as emit]
             [hive-domain.examples.bazaar :as bazaar]
             [hive-domain.examples.todo :as todo]
-            [hive-domain.model :as model]))
+            [hive-domain.model :as model]
+            [hive-domain.emit.recife.fairness :as fairness]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -17,10 +18,10 @@
 
 (deftest expressions-become-ordinary-clojure-source
   (testing "a var reads the binding it was given"
-    (is (= '(get db :balance)
+    (is (= `(get ~'db :balance)
            (emit/expression-form [:get [:var :input] :balance] {:input 'db}))))
   (testing "operators map to their Clojure equivalents"
-    (is (= '(>= (get db :paid) 0)
+    (is (= `(>= (get ~'db :paid) 0)
            (emit/expression-form [:>= [:get [:var :input] :paid] 0] {:input 'db}))))
   (testing "membership and implication use Expr semantics rather than host truthiness"
     (is (true? (eval (emit/expression-form [:in false [:literal [true false]]] {}))))
@@ -69,7 +70,7 @@
     (testing "the component table maps every component name to its law id"
       (is (str/includes? source "(def component-laws")))
     (testing "the law's own arithmetic survives into the component body"
-      (is (str/includes? source "(get (:hive-domain/state db) :bazaar.parcela/due-cents)")))
+      (is (re-find #"\(clojure\.core/get\s+\(:hive-domain/state db\)\s+:bazaar\.parcela/due-cents\)" source)))
     (testing "without fairness the state still lives under the namespaced slot"
       (is (= '{:hive-domain/state initial-state} (:init-state model-spec))))
     (testing "the generated spec includes the domain-exit invariant and process"
@@ -80,7 +81,7 @@
       (is (= ["bazaar++nonnegative-balance" "hive-domain-stays-in-domain"]
              (:safety model-spec)))
       (is (= '(rh/definvariant hive-domain-stays-in-domain [db]
-                (not (true? (:hive-domain/left-domain db))))
+                (clojure.core/not (clojure.core/true? (:hive-domain/left-domain db))))
              domain-invariant)))
     (testing "the process is top-level, fair, and backed by every move"
       (is (= 'hive-domain.emit.recife/deftransition-process (first process-form)))
@@ -164,26 +165,33 @@
                      :fixture/wait {:input-domain [:first]}}
         explicit (render-forms (assoc plan :transitions transitions))
         properties #(filterv (fn [form] (= 'rh/defproperty (first form))) %)
-        processes (filterv #(= 'hive-domain.emit.recife/deftransition-process (first %)) explicit)]
+        processes (filterv #(= 'hive-domain.emit.recife/deftransition-process (first %)) explicit)
+        fair (filterv #(= `fairness/defmove-fairness (first %)) explicit)]
     (is (= (properties explicit) (properties legacy))
         "one state shape: the same components with and without fairness")
     (is (= '[(rh/defproperty fixture++response [db]
-               (rh/leads-to (= (get (:hive-domain/state db) :fixture/status) :pending)
-                            (= (get (:hive-domain/state db) :fixture/status) :done)))
+               (rh/leads-to (clojure.core/= (clojure.core/get (:hive-domain/state db) :fixture/status) :pending)
+                            (clojure.core/= (clojure.core/get (:hive-domain/state db) :fixture/status) :done)))
              (rh/defproperty fixture++recurs [db]
-               (rh/always (rh/eventually (= (get (:hive-domain/state db) :fixture/status) :pending))))]
+               (rh/always (rh/eventually (clojure.core/= (clojure.core/get (:hive-domain/state db) :fixture/status) :pending))))]
            (properties explicit)))
     (is (= '[(:fixture/board {:transition :fixture/advance :input :first} advance)
              (:fixture/board {:transition :fixture/advance :input :second} advance)
              (:fixture/board {:transition :fixture/reset :input :first} advance)
              (:fixture/board {:transition :fixture/wait :input :first} advance)]
            (mapv #(drop 2 %) processes)))
-    (is (= [{:fair true} {:fair true} {:fair+ true} nil]
-           (mapv (comp meta second) processes)))
+    (is (every? (comp nil? meta second) processes) "no process declares fairness itself")
+    (is (= '[({:transition :fixture/advance :input :first} :weak)
+             ({:transition :fixture/advance :input :second} :weak)
+             ({:transition :fixture/reset :input :first} :strong)]
+           (mapv #(drop 3 %) fair)))
+    (is (= (map (comp str second) (take 3 processes))
+           (map #(str "hive-domain-" (nth % 2)) fair))
+        "each names the step of its move")
     (is (= 4 (count (distinct (map second processes)))))
     (is (= {:init-state '{:hive-domain/state initial-state}
             :components (into '[hive-domain-stays-in-domain fixture++response fixture++recurs]
-                              (map second) processes)}
+                              (map second) (concat processes fair))}
            (select-keys (last (last explicit)) [:init-state :components])))))
 
 (deftest mixed-fairness-yields-one-process-per-move-matching-the-tla-actions
@@ -198,12 +206,15 @@
                                           {:machine/id :counter/small-counter
                                            :initial {:level 0}
                                            :transitions transitions})
-        processes (filterv #(= 'hive-domain.emit.recife/deftransition-process (first %)) forms)]
-    (is (= [[{:transition :counter/advance :input {:from 0}} {:fair true}]
-            [{:transition :counter/advance :input {:from 1}} {:fair true}]
+        processes (filterv #(= 'hive-domain.emit.recife/deftransition-process (first %)) forms)
+        strengths (into {} (for [[op _ _ move strength] forms
+                                 :when (= `fairness/defmove-fairness op)]
+                             [move strength]))]
+    (is (= [[{:transition :counter/advance :input {:from 0}} :weak]
+            [{:transition :counter/advance :input {:from 1}} :weak]
             [{:transition :counter/idle :input {:from 2}} nil]
-            [{:transition :counter/reset :input {:from 2}} {:fair+ true}]]
-           (mapv (fn [form] [(nth form 3) (meta (second form))]) processes)))
+            [{:transition :counter/reset :input {:from 2}} :strong]]
+           (mapv (fn [form] [(nth form 3) (strengths (nth form 3))]) processes)))
     (is (not-any? #(= 'explorer (second %)) processes))
     (is (= 4 (count (distinct (map second processes)))))))
 
@@ -223,6 +234,31 @@
         plan-b {:initial (array-map :fixture/a 1 :fixture/z 0)
                 :transitions {:fixture/advance {:updates (array-map :fixture/a 2 :fixture/z 1)}}}]
     (is (= (render plan-a) (render plan-b)))))
+
+(deftest quantified-machine-renders-identically-twice
+  (let [law {:id :fixture/quantified
+             :expression [:every [:state 0 2]
+                          [:some [:state [:literal [0 1]]]
+                           [:= [:var :state] 1]]]}
+        plan {:invariants [law]}
+        render #(emit/render 'fixture.model 'fixture.domain {:name :fixture/machine} plan)
+        source (render)]
+    (is (str/includes? source "fixture++quantified"))
+    (is (= source (render)))
+    (is (true? (eval (emit/expression-form (:expression law) {}))))))
+
+(deftest quantifier-local-cannot-capture-a-supplied-binding
+  (let [form (emit/expression-form [:every [:x 0 1] [:not= [:var :x] [:var :outer]]]
+                                   {:outer 'element__})
+        run (eval (list 'fn ['element__] form))]
+    (is (true? (run 1)))
+    (is (false? (run 0))))
+  (testing "a symbol inside a compound binding is not captured either"
+    (let [form (emit/expression-form [:every [:x 0 2] [:not= [:var :x] [:var :outer]]]
+                                     '{:outer (:slot element__)})
+          run (eval (list 'fn ['element__] form))]
+      (is (false? (run {:slot 1})))
+      (is (true? (run {:slot 2}))))))
 
 (defn- todo-plan [spec]
   (get-in (domain/compile-domain spec {:facets [:recife]}) [:machines :todo/list :recife :plan]))

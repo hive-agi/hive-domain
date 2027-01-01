@@ -11,8 +11,10 @@
      :tested         the seeds and trial count of a passing run
      :unproven       none of the above
 
-   A liveness law is never `:proven`. A status is a claim about data in the
-   bundle, and `audit` recomputes every one from that data."
+   A temporal law is `:proven` only by a complete ranking proof, and then its
+   entry names under `:assumes-fairness` what that proof takes for granted. A
+   status is a claim about data in the bundle, and `audit` recomputes every one
+   from that data."
   (:refer-clojure :exclude [read])
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -28,21 +30,26 @@
             [hive-domain.tools :as tools]
             [malli.core :as m]
             [hive-domain.evidence.joint :as joint]
+            [hive-domain.lower.liveness :as liveness]
             [hive-domain.lower.version :as version]
             [hive-domain.premise :as premise]
-            [hive-domain.evidence.ownership :as ownership])
+            [hive-domain.evidence.ownership :as ownership]
+            [hive-domain.fresh :as fresh]
+            [hive-domain.check-machine :as check-machine]
+            [hive-domain.evidence.listed :as listed])
   (:import [java.security MessageDigest]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
 
 (def bundle-version
-  "Version of the bundle format; a bundle of another version is stale."
-  1)
+  "Version 2 reserves generated proof IDs and binds stamps to their owners.
+   Version 1 bundles are stale and must be regenerated."
+  2)
 
 (def liveness-kinds
-  "Law kinds no certificate can discharge."
-  #{:liveness :leads-to :always-eventually})
+  "Temporal laws need a complete ranking proof, never a single certificate."
+  ownership/liveness-kinds)
 
 ;; -----------------------------------------------------------------------------
 ;; Schema
@@ -89,6 +96,9 @@
    [:kind {:optional true} :keyword]
    [:certificate {:optional true} :keyword]
    [:obligations {:optional true} [:vector :keyword]]
+   ;; Machine -> the fairness the ranking proof of a temporal law assumes there.
+   ;; Such an entry is never :proven without it.
+   [:assumes-fairness {:optional true} [:map-of :qualified-keyword liveness/Fairness]]
    [:model-checked {:optional true} [:map {:closed true}
                                      [:machine :keyword]
                                      [:distinct-states pos-int?]]]
@@ -106,9 +116,12 @@
    ;; :refuted entry; on an honest :unproven entry whose check gave no
    ;; verdict, the resource stop (:kernel-error, :solver-budget, :timeout),
    ;; never a refusal of the proof. :assumes-unproven on an invariant whose own
-   ;; obligations are all proven, beside the siblings it rests on that are not.
+   ;; obligations are all proven, beside the siblings it rests on that are not:
+   ;; it says why the entry is not :proven, so a :model-checked or :tested one
+   ;; can carry it too.
    [:reason {:optional true} :keyword]
-   [:assumes-unproven {:optional true} [:vector :keyword]]])
+   [:assumes-unproven {:optional true} [:vector :keyword]]
+   [:unknown-premise {:optional true} [:map [:reason :keyword]]]])
 
 (def AssuranceSubject
   "The subject of one assurance row: exactly the ids the declaration owns, and
@@ -232,6 +245,9 @@
    [:laws [:map-of :keyword Entry]]
    [:machines Machines]
    [:inductive [:map-of :keyword [:map-of :keyword :map]]]
+   ;; Law -> machine -> number of concrete moves. Rebuild the WF1 manifest
+   ;; independently of entry :obligations; verify checks counts against spec.
+   [:ranking {:optional true} [:map-of :qualified-keyword [:map-of :qualified-keyword nat-int?]]]
    [:certificates [:map-of :keyword :map]]
    [:model-checks [:map-of :keyword ModelCheck]]
    [:mutants [:map-of :keyword MutantReport]]
@@ -241,6 +257,8 @@
    [:tools {:optional true} [:map-of :keyword ToolReport]]
    [:version-gaps {:optional true} [:map-of :keyword [:map [:reason :string]]]]
    [:tla-refusals {:optional true} [:vector TlaRefusal]]
+   [:vacuous-premises {:optional true} [:map-of :keyword [:map [:reason :keyword]]]]
+   [:unknown-premises {:optional true} [:map-of :keyword [:map [:reason :keyword]]]]
    ;; Recorded so the bundle alone can be ruled on; recomputed when the spec is at hand.
    [:assurance {:optional true} [:vector AssuranceRow]]
    [:failures {:optional true} [:vector failure/Failure]]])
@@ -387,30 +405,68 @@
   [{:keys [seeds trials]}]
   (boolean (and (seq seeds) (pos-int? trials))))
 
-(defn- supported-status
-  "The strongest status the data of `entry` supports in `bundle`. `subject` is
-   `{:law-id :machine-id :kind}`: the law the entry is about, its machine (set
-   for a machine entry) and its kind. What a certificate discharges depends on
-   the kind, so without one nothing is `:proven`. Only a plain law can lack it:
-   its kind is read from the row, where `:kind` is optional, while a machine
-   entry has the kind of its bucket. A plain law is `:proven` only by the
+(defn- certified?
+  "True for a non-empty, duplicate-free set of owned certificate references.
+   Checks identity and shape only; `verify` replays the statements."
+  [bundle ids]
+  (boolean (and (seq ids) (apply distinct? ids)
+                (every? (fn [id]
+                          (let [cert (get-in bundle [:certificates id])]
+                            (and (= id (:law-id cert)) (= :proven (:status cert))
+                                 (:theorem cert) (some? (:prop cert)) (:artifact cert))))
+                        ids))))
+
+(defn- ranked?
+  "True when `law` on `machine` has a complete ranking proof: the entry names
+   the fairness it assumes on each machine, lists exactly the manifest's
+   obligation ids, and every one has its own certificate."
+  [bundle law machine entry]
+  (let [ids (:obligations entry)]
+    (and (ownership/names-fairness? bundle law machine entry)
+         (= ids (ownership/ranking-ids (:ranking bundle) law machine))
+         (certified? bundle ids))))
+
+(defn- row-status
+  "The strongest status the data of `entry` itself supports in `bundle`.
+   `subject` is `{:law-id :machine-id :kind}`: the law the entry is about, its
+   machine (set for a machine entry) and its kind. What a certificate discharges
+   depends on the kind, so without one nothing is `:proven`. Only a plain law can
+   lack it: its kind is read from the row, where `:kind` is optional, while a
+   machine entry has the kind of its bucket. A plain law is `:proven` only by the
    certificate under its own id (`ownership/owned?`). A machine invariant is
    `:proven` only together with every invariant its certificates assume
-   (`joint/established`). A `:failed` entry is supported by a violated
-   model-check result naming the law."
+   (`joint/established`). A temporal law is `:proven` only by a complete
+   ranking proof, never a single certificate. A `:failed` entry is supported
+   by a violated model-check result naming the law."
   [bundle {:keys [law-id machine-id kind]} entry]
   (let [bundle (cond-> bundle
                  machine-id (update :model-checks select-keys [machine-id]))
         proven? (and (some? kind)
-                     (not (liveness-kinds kind))
-                     (if machine-id
-                       (contains? (joint/established bundle machine-id) law-id)
-                       (ownership/owned? bundle law-id entry)))]
+                     (ownership/row-valid? bundle law-id {:machine-id machine-id
+                                                          :kind kind :entry entry})
+                     (cond
+                       (liveness-kinds kind) (ranked? bundle law-id machine-id entry)
+                       machine-id (and (contains? (joint/established bundle machine-id) law-id))
+                       :else (ownership/owned? bundle law-id entry)))]
     (status-of {:failed? (some? (refutation (:model-checks bundle) law-id))
                 :proven? proven?
                 :model-checked? (some->> (:model-checked entry)
                                          (model-checked? bundle law-id))
                 :tested? (some-> (:tested entry) tested?)})))
+
+(defn- supported-status
+  "The status `bundle` supports for a row: `row-status`, except for the law row
+   of an invariant that machines list. That one has the weakest status its rows
+   on those machines support, never the status they claim, and is `:failed` when
+   any model check refutes the law."
+  [bundle {:keys [law-id machine-id kind] :as subject} entry]
+  (let [on (when (and (nil? machine-id) (= :invariant kind))
+             (listed/rows (:machines bundle) law-id))]
+    (cond
+      (empty? on) (row-status bundle subject entry)
+      (refutation (:model-checks bundle) law-id) :failed
+      :else (listed/weakest (for [[id machine-row] on]
+                              (row-status bundle (assoc subject :machine-id id) machine-row))))))
 
 (defn- entries
   "Every [path law-id machine-id kind entry] in `bundle`."
@@ -426,22 +482,40 @@
 
 (defn expectation-mismatches
   "Every machine entry of `bundle` whose `:expected` record differs from the
-   `:expect` its machine declares in `spec` (a normalized DomainSpec), as
+   `:expect` its machine declares in `spec` (a normalized DomainSpec), and a
+   bundle whose `:ranking` manifest differs from the one `spec` declares, as
    `{:path :claimed :supported}`. A bundle cannot expect a violation its spec
-   does not, nor drop one its spec declares."
+   does not, nor drop one its spec declares, nor shorten the ranking manifest."
   [spec bundle]
-  (vec (for [[machine-id {:keys [invariants liveness]}] (:machines bundle)
-             [bucket group] [[:invariants invariants] [:liveness liveness]]
-             [id entry] group
-             :let [declared (some-> (get-in spec [:machines machine-id :expect id])
-                                    (select-keys [:reason]))
-                   recorded (:expected entry)]
-             :when (not= declared recorded)]
-         {:path [:machines machine-id bucket id :expected]
-          :claimed recorded :supported declared})))
+  (let [ranking (ownership/ranking-manifest spec)]
+    (cond-> (into (vec (for [[machine-id {:keys [invariants liveness]}] (:machines bundle)
+                            [bucket group] [[:invariants invariants] [:liveness liveness]]
+                            [id entry] group
+                            :let [declared (some-> (get-in spec [:machines machine-id :expect id])
+                                                   (select-keys [:reason]))
+                                  recorded (:expected entry)]
+                            :when (not= declared recorded)]
+                        {:path [:machines machine-id bucket id :expected]
+                         :claimed recorded :supported declared}))
+                  [])
+      (not= ranking (get bundle :ranking {}))
+      (conj {:path [:ranking] :claimed (:ranking bundle) :supported ranking}))))
+
+(defn- misfiled-rows
+  "Every machine row of `bundle` whose law, by the law's own row, is of a kind
+   the machine may not list there (`check-machine/listed-kinds`), as `{:path
+   :claimed :supported}` with the two kinds. `check` refuses such a spec, but a
+   bundle written before it did still fits the spec's hash."
+  [bundle]
+  (for [[[_ _ bucket :as path] law-id machine-id kind] (entries bundle)
+        :let [declared (get-in bundle [:laws law-id :kind])]
+        :when (and machine-id declared
+                   (not (contains? (check-machine/listed-kinds bucket) declared)))]
+    {:path path :claimed kind :supported declared}))
 
 (defn audit
-  "Every status in `bundle` that its own data does not support, as
+  "Every status in `bundle` that its own data does not support, and every
+   machine row of a law of another kind than the row's (`misfiled-rows`), as
    `{:path :claimed :supported}`; empty when the bundle is consistent. A status
    is supported only by a certificate (`:proven`), a model-check verdict
    (`:model-checked`, `:failed`) or seeds (`:tested`) stored in the bundle. A
@@ -457,29 +531,53 @@
    relabelled as an invariant pass. `declaration-mismatches` compares them with
    a spec."
   [bundle]
-  (vec (for [[path law-id machine-id kind entry] (entries bundle)
-             :let [supported (supported-status bundle
-                                               {:law-id law-id :machine-id machine-id
-                                                :kind kind}
-                                               entry)]
-             :when (not= supported (:status entry))]
-         {:path path :claimed (:status entry) :supported supported})))
+  (into (vec (misfiled-rows bundle))
+        (for [[path law-id machine-id kind entry] (entries bundle)
+              :let [supported (supported-status bundle
+                                                {:law-id law-id :machine-id machine-id
+                                                 :kind kind}
+                                                entry)]
+              :when (or (not= supported (:status entry))
+                        (not (ownership/row-valid? bundle law-id
+                                                   {:machine-id machine-id :kind kind
+                                                    :entry entry})))]
+          {:path path :claimed (:status entry) :supported supported})))
+
+(defn- premise-list-mismatches
+  "Each premise list `bundle` records that is not the one `premises`, a delay of
+   the spec's `hive-domain.premise/report`, gives. An absent list claims
+   nothing."
+  [premises bundle]
+  (for [list-key [:vacuous-premises :unknown-premises]
+        :when (contains? bundle list-key)
+        :let [claimed (get bundle list-key)
+              supported (get (premise/recorded (premise/findings @premises)) list-key)]
+        :when (not= claimed supported)]
+    {:path [list-key] :claimed claimed :supported supported}))
+
+(defn- mismatches-under
+  "`declaration-mismatches` of a normalized `spec`, reading `premises`, a delay
+   of its `hive-domain.premise/report`."
+  [spec premises bundle]
+  (-> (expectation-mismatches spec bundle)
+      (into (ownership/mismatches spec premises (listed/claiming-own-proofs spec bundle)))
+      (into (joint/mismatches spec premises bundle))
+      (into (premise-list-mismatches premises bundle))))
 
 (defn declaration-mismatches
   "What `bundle` says that the DomainSpec `spec` does not support, as
    `{:path :claimed :supported}`: an `:expected` record that differs
    (`expectation-mismatches`), a row that is not a subject of `spec` or is
    missing or of another kind, a `:proven` law whose certificate does not state
-   that law (both `ownership/mismatches`), and a `:proven` machine invariant
+   that law (both `ownership/mismatches`), a `:proven` machine invariant
    whose certificates are not those of the obligations `spec` declares, their
-   record of the invariants they assume included (`joint/mismatches`). `audit`
-   reads the bundle alone and has to believe that record."
+   record of the invariants they assume included (`joint/mismatches`), and a
+   `:vacuous-premises` or `:unknown-premises` list that is not what the premises
+   of `spec` give; a list the bundle lacks is no mismatch. `audit` reads the
+   bundle alone and has to believe these records."
   [spec bundle]
-  (let [spec (domain/normalize spec)
-        premises (delay (premise/report spec))]
-    (-> (expectation-mismatches spec bundle)
-        (into (ownership/mismatches spec premises bundle))
-        (into (joint/mismatches spec premises bundle)))))
+  (let [spec (domain/normalize spec)]
+    (mismatches-under spec (delay (premise/report spec)) bundle)))
 
 ;; -----------------------------------------------------------------------------
 ;; Required assurance against the level reached
@@ -520,15 +618,27 @@
   {:required (or declared default-assurance) :declared? (some? declared)})
 
 (defn- law-status
-  "The status `bundle` records for `law-id`, wherever the law is entered: its
-   own law entry, or a machine's invariant or liveness entry."
+  "The status `bundle` records for `law-id`: for an invariant that machines list,
+   the weakest of its rows there (`:failed` when its law row is), else its own
+   law entry, or a machine's liveness entry."
   [bundle law-id]
-  (or (get-in bundle [:laws law-id :status])
-      (some (fn [[_ machine]]
-              (some (fn [[id entry]] (when (= id law-id) (:status entry)))
-                    (concat (:invariants machine) (:liveness machine))))
-            (:machines bundle))
-      :unproven))
+  (let [{:keys [kind status]} (get-in bundle [:laws law-id])
+        on (map :status (vals (listed/rows (:machines bundle) law-id)))]
+    (or (when (contains? #{nil :invariant} kind)
+          (listed/weakest (cond-> on (= :failed status) (conj :failed))))
+        status
+        (some #(get-in % [:liveness law-id :status]) (vals (:machines bundle)))
+        :unproven)))
+
+(defn- own-status
+  "What `bundle` establishes for `law-id` wherever it is used. A proof by
+   induction on a machine covers the states of that machine alone, so for an
+   invariant that machines list only the evidence of its own law row counts."
+  [bundle law-id]
+  (let [{:keys [kind] :as entry} (get-in bundle [:laws law-id])]
+    (if (and entry (seq (listed/rows (:machines bundle) law-id)))
+      (row-status bundle {:law-id law-id :kind kind} entry)
+      (law-status bundle law-id))))
 
 (defn- law-ids-checked-on
   "The laws of `spec` that are step properties of transition `transition-id`."
@@ -559,18 +669,19 @@
 
 (defn- transition-status
   "What `bundle` establishes about transition `transition-id`: `:failed` when a
-   guard mutant survived, else the strongest status of the laws checked on it."
+   guard mutant survived, else the strongest `own-status` of the laws checked on
+   it."
   [spec bundle machine-id transition-id]
   (let [laws (law-ids-checked-on (or spec (:domain bundle)) transition-id)]
     (if (survived-mutant? bundle transition-id)
       :failed
-      (strongest (map #(law-status bundle %) laws)))))
+      (strongest (map #(own-status bundle %) laws)))))
 
 (defn- operation-status
   "What `bundle` establishes about operation `operation-id`: the strongest
-   status of the laws its methods claim."
+   `own-status` of the laws its methods claim."
   [spec bundle operation-id]
-  (strongest (map #(law-status bundle %) (operation-law-ids (or spec (:domain bundle)) operation-id))))
+  (strongest (map #(own-status bundle %) (operation-law-ids (or spec (:domain bundle)) operation-id))))
 
 (defn- row
   "One assurance row. `:stale` outranks everything: a bundle that no longer
@@ -709,13 +820,6 @@
        (some? refusal)
        (assoc :refusal (select-keys refusal [:reason :states :moves]))))))
 
-(defn- proven-result?
-  "True when `result` is a kernel-checked proof of the obligation `id` itself."
-  [id result]
-  (boolean (and (= id (:law result))
-                (= :proven (:status result)) (true? (:verified? result))
-                (some? (:certificate result)))))
-
 (defn- error-reason
   "The reason an obligation whose check gave no verdict is recorded under:
    `:kernel-error`, or the resource reason the result itself carries
@@ -728,28 +832,59 @@
             (if (contains? failure/reasons reason) reason :kernel-error)))
         results))
 
+(defn- open-on-machines
+  "Why an invariant is `:unproven` on the first machine of `on`, its rows by
+   machine, where it is: the reason of one of its obligations there, else that of
+   the row; nil when nothing was asked of the kernel."
+  [artifact on]
+  (let [entry (first (filter #(= :unproven (:status %)) (vals on)))]
+    (or (some #(failure/proof-reason (get-in artifact [:proofs %])) (:obligations entry))
+        (:reason entry))))
+
+(defn- listed-status
+  "The status of a law row: the weakest one of `on`, the rows of the machines
+   that list the law, when there are any and no model check refutes it, else what
+   its `own` evidence gives (`status-of`)."
+  [on own]
+  (if (or (empty? on) (:failed? own))
+    (status-of own)
+    (listed/weakest (map :status (vals on)))))
+
+(defn- open-reason
+  "The `:reason` of a law row of `status`: why it is `:unproven`, on the machines
+   of `on` when some list the law, else by its own proof `result`; on a stronger
+   row, the resource stop of its own proof."
+  [artifact on status result]
+  (cond
+    (seq on) (open-on-machines artifact on)
+    (= :unproven status) (failure/proof-reason result)
+    :else (error-reason [result])))
+
 (defn- law-entry
-  [artifact model-checks tests [id law]]
+  "The row of the plain law `id`. For an invariant that `machines`, the machine
+   rows, list, the status is the weakest one there; the row still names the
+   law's own certificate, a proof for every value, when it has one. An
+   `:unproven` row says why, when the kernel was asked."
+  [artifact {:keys [model-checks tests]} machines [id law]]
   (let [kind (:kind law)
         result (get-in artifact [:proofs id])
+        on (when (= :invariant kind) (listed/rows machines id))
+        certified? (and (not (liveness-kinds kind))
+                        (proof/owned-result? id (proof/subject-of id law) result))
         checked (model-check-ref model-checks id)
         tested (tested-ref tests id)
         refuted (refuted-part model-checks id)
-        errored (error-reason [result])
-        entry (cond-> {:kind kind}
-                (and (not (liveness-kinds kind)) (proven-result? id result))
-                (assoc :certificate id)
-                checked (assoc :model-checked checked)
-                tested (assoc :tested tested)
-                refuted (merge refuted)
-                ;; the proof's check gave no verdict: the entry stays
-                ;; :unproven and says why, a resource stop by name
-                (and errored (not refuted)) (assoc :reason errored))]
-    [id (assoc entry :status
-               (status-of {:failed? (some? refuted)
-                           :proven? (contains? entry :certificate)
-                           :model-checked? (some? checked)
-                           :tested? (some? tested)}))]))
+        status (listed-status on {:failed? (some? refuted)
+                                  :proven? certified?
+                                  :model-checked? (some? checked)
+                                  :tested? (some? tested)})
+        why (when-not refuted (open-reason artifact on status result))]
+    [id (cond-> {:kind kind :status status}
+          certified? (assoc :certificate id)
+          checked (assoc :model-checked checked)
+          tested (assoc :tested tested)
+          refuted (merge refuted)
+          why (assoc :reason why))]))
 
 (defn- obligation-ids
   [artifact machine-id invariant-id]
@@ -766,8 +901,9 @@
         ids (obligation-ids artifact machine-id invariant-id)
         inductive? (and (= :proven (:status report))
                         (seq ids)
-                        (every? #(proven-result? % (get-in artifact [:proofs %]))
-                                ids))
+                        (every? #(proof/owned-result?
+                                  % (get-in artifact [:machines machine-id :ansatz :obligations %])
+                                  (get-in artifact [:proofs %])) ids))
         checked (model-check-ref model-checks invariant-id)
         tested (tested-ref tests invariant-id)
         refuted (refuted-part model-checks invariant-id)
@@ -784,18 +920,58 @@
                        :model-checked? (some? checked)
                        :tested? (some? tested)}))))
 
+(defn- ranking-proven?
+  "True when every ranking obligation of `law-id` on `machine-id` (from the
+   bundle's manifest) has its own kernel-verified result owned by the
+   declaration `artifact` compiles."
+  [artifact ranking machine-id id]
+  (every? (fn [mid]
+            (every? (fn [oid]
+                      (let [ob (get-in artifact [:machines mid :ansatz :obligations oid])]
+                        (and (= mid (:machine ob)) (= id (:liveness ob))
+                             (proof/owned-result? oid ob (get-in artifact [:proofs oid])))))
+                    (ownership/ranking-ids ranking id mid)))
+          (if machine-id
+            [machine-id]
+            (sort (keys (get ranking id))))))
+
+(defn- open-ranking-reason
+  "Why a ranking proof with the obligation `results` is open: the first reason
+   among them. A counterexample there refutes the variant, not the law, and is
+   `:variant-refuted`."
+  [results]
+  (let [reason (some failure/proof-reason results)]
+    (if (= :refuted reason) :variant-refuted reason)))
+
 (defn- liveness-entry
-  [model-checks tests id]
-  (let [checked (model-check-ref model-checks id)
+  "The row of the temporal law `id`: on `machine-id`, or its law row when that is
+   nil. The law row also says why the ranking proof is open."
+  [artifact {:keys [ranking model-checks tests]} machine-id id]
+  (let [ids (vec (ownership/ranking-ids ranking id machine-id))
+        results (map #(get-in artifact [:proofs %]) ids)
+        proven? (and (seq ids)
+                     (or (some? (get ranking id))
+                         machine-id)
+                     (ranking-proven? artifact ranking machine-id id))
+        checked (model-check-ref model-checks id)
         tested (tested-ref tests id)
         refuted (refuted-part model-checks id)
-        entry (cond-> {:kind :liveness}
-                checked (assoc :model-checked checked)
-                tested (assoc :tested tested)
-                refuted (merge refuted))]
-    (assoc entry :status (status-of {:failed? (some? refuted)
-                                     :model-checked? (some? checked)
-                                     :tested? (some? tested)}))))
+        status (status-of {:failed? (some? refuted)
+                           :proven? proven?
+                           :model-checked? (some? checked)
+                           :tested? (some? tested)})
+        why (or (error-reason results)
+                (when (and (nil? machine-id) (= :unproven status))
+                  (open-ranking-reason results)))]
+    (cond-> {:kind (if machine-id :liveness (get-in artifact [:laws id :kind]))
+             :status status}
+      (seq ids) (assoc :obligations ids)
+      proven? (assoc :assumes-fairness (ownership/assumed-fairness
+                                        (:domain artifact) ranking id machine-id))
+      checked (assoc :model-checked checked)
+      tested (assoc :tested tested)
+      why (assoc :reason why)
+      refuted (merge refuted))))
 
 (defn- with-expected
   "`entries` (law id -> entry) with the reason `expect` declares for each law
@@ -824,7 +1000,7 @@
                           (:invariants declared)))
       :liveness (with-expected (:expect declared)
                   (into (sorted-map)
-                        (map (fn [id] [id (liveness-entry model-checks tests id)]))
+                        (map (fn [id] [id (liveness-entry artifact data machine-id id)]))
                         (:liveness declared)))}]))
 
 (defn- certificates-of
@@ -835,26 +1011,32 @@
 (defn- base-bundle
   [artifact {:keys [module model-checks mutants tests seeds versions]}]
   (let [model-checks (into (sorted-map) model-checks)
-        tests (or tests {})
-        domain-spec (:domain artifact)]
-    {:bundle/version bundle-version
-     :lowering/version version/lowering
-     :module (str module)
-     :domain (:domain/id domain-spec)
-     :domain-version (str (:domain/version domain-spec))
-     :spec-hash (spec-hash domain-spec)
-     :versions (into (sorted-map) versions)
-     :laws (into (sorted-map)
-                 (map #(law-entry artifact model-checks tests %))
-                 (:laws artifact))
-     :machines (into (sorted-map)
-                     (map #(machine-entries artifact {:model-checks model-checks :tests tests} %))
-                     (:machines artifact))
-     :inductive (into (sorted-map) (get-in artifact [:report :assurance :inductive]))
-     :certificates (certificates-of artifact)
-     :model-checks model-checks
-     :mutants (into (sorted-map) mutants)
-     :seeds (vec seeds)}))
+        domain-spec (:domain artifact)
+        ranking (ownership/ranking-manifest domain-spec)
+        data {:model-checks model-checks :tests (or tests {}) :ranking ranking}
+        machines (into (sorted-map)
+                       (map #(machine-entries artifact data %))
+                       (:machines artifact))]
+    (cond-> {:bundle/version bundle-version
+             :lowering/version version/lowering
+             :module (str module)
+             :domain (:domain/id domain-spec)
+             :domain-version (str (:domain/version domain-spec))
+             :spec-hash (spec-hash domain-spec)
+             :versions (into (sorted-map) versions)
+             :laws (into (sorted-map)
+                         (map (fn [[id _ :as pair]]
+                                (if (contains? ranking id)
+                                  [id (liveness-entry artifact data nil id)]
+                                  (law-entry artifact data machines pair))))
+                         (:laws artifact))
+             :machines machines
+             :inductive (into (sorted-map) (get-in artifact [:report :assurance :inductive]))
+             :certificates (certificates-of artifact)
+             :model-checks model-checks
+             :mutants (into (sorted-map) mutants)
+             :seeds (vec seeds)}
+      (seq ranking) (assoc :ranking ranking))))
 
 (defn- with-additions
   "`bundle` plus the optional keys `data` supplies, each only when non-empty."
@@ -877,6 +1059,8 @@
   (let [rows (:rows (assurance-report artifact bundle))]
     (cond-> bundle (seq rows) (assoc :assurance rows))))
 
+(def ^:private fresh-bundles (fresh/registry))
+
 (defn bundle
   "The evidence bundle of `artifact`, a compiled artifact after proof/prove!.
 
@@ -893,12 +1077,17 @@
    `:assurance` carries the per-subject report of what the spec requires and
    what this bundle reaches (`assurance-report`). `:failures` lists every
    failed or refused entry as a stable `{:subject :reason}` pair
-   (`hive-domain.failure`). The hash binds the bundle to `(:domain artifact)`.
+   (`hive-domain.failure`). `:vacuous-premises` and `:unknown-premises` are what
+   compilation reported; an artifact without that report gets neither, since
+   nothing judged its premises. The hash binds the bundle to `(:domain artifact)`.
    Throws when the result does not conform to `Bundle`."
   [artifact data]
-  (let [data (premise/earned artifact data)]
-    (conforming
-     (with-assurance (with-additions (base-bundle artifact data) data) artifact))))
+  (let [data (premise/earned artifact data)
+        report (:report artifact)
+        built (conforming
+               (cond-> (with-assurance (with-additions (base-bundle artifact data) data) artifact)
+                 (= :compiled (:status report)) (merge (premise/recorded report))))]
+    (if (proof/fresh-proof? artifact) (fresh/remember! fresh-bundles built) built)))
 
 ;; -----------------------------------------------------------------------------
 ;; Currency and verification
@@ -957,6 +1146,31 @@
         (not (established? bundle)) :nothing-established
         :else :verified))
 
+(defn- replay-required?
+  "True when `bundle` carries a `:proven` entry and this process did not build
+   that exact bundle from `proof/prove!`: its proof claims must be replayed."
+  [bundle]
+  (and (not (fresh/seen? fresh-bundles bundle))
+       (some #(= :proven (:status (peek %))) (entries bundle))))
+
+(defn- verdict-under
+  "`run-verdict` of `bundle` given a normalized `spec` or nil, reading
+   `premises`, a delay of the `hive-domain.premise/report` of `spec`."
+  [spec premises bundle]
+  (if (or (not= bundle-version (:bundle/version bundle))
+          (not (version/current? bundle))
+          (and spec (not= :current (status spec bundle))))
+    :assurance-stale
+    (let [reason (verdict-reason (cond-> (audit bundle)
+                                   spec (into (mismatches-under spec premises bundle)))
+                                 {} bundle (failure/failures bundle)
+                                 (if spec
+                                   (:rows (assurance-report spec bundle))
+                                   (:assurance bundle)))]
+      (if (and (= :verified reason) (replay-required? bundle))
+        :replay-required
+        reason))))
+
 (defn run-verdict
   "What a freshly written `bundle` establishes, by the rule `verify` applies,
    without re-checking certificates through a kernel: `:verified`, or the
@@ -965,39 +1179,63 @@
    `:conformance-failed`, `:failures` (a failure other than an open obligation:
    a refuted law, an unjustified surviving mutant, a run with no verdict, an
    unavailable tool), `:below-assurance` (a subject whose declared `:assurance`
-   it does not reach), `:assurance-stale` (made under another lowering version,
-   or given a `spec` it is not `:current` or `:missing` for) or
+   it does not reach), `:assurance-stale` (made under another bundle or lowering
+   version, or given a `spec` it is not `:current` or `:missing` for),
    `:nothing-established` (entries, none `:proven`, `:model-checked` or
-   `:tested`). Open obligations alone (`:not-inductive`, `:assumes-unproven`,
-   `:kernel-refused`, `:not-lowerable`) leave it `:verified`. The `prove` task exits 0 only on
-   `:verified`.
+   `:tested`) or `:replay-required`. Open obligations alone (`:not-inductive`,
+   `:assumes-unproven`, `:kernel-refused`, `:not-lowerable`) leave it
+   `:verified`. The `prove` task exits 0 only on `:verified`.
 
    The assurance verdicts are read from `:assurance`, the report `bundle`
    recorded; a subject that declared no requirement never fails. Given `spec`,
    the report is recomputed from it, and a bundle that is not `:current` for
    that spec answers `:assurance-stale` before any row is read.
 
+   Use `run-verdict-report` for the verdict alongside premise diagnostics.
+
    TRUST: this is for a bundle the same process has just built. No certificate
-   is checked, so it never says that an imported bundle is proven: a bundle read
-   from a file, or received, needs `verify`, which replays every certificate
+   is checked, so it never says that an imported bundle is proven: one read from
+   a file, received, copied or edited that has a `:proven` row answers
+   `:replay-required`, and needs `verify`, which replays every certificate
    through the kernel. Without `spec` the bundle is also judged by itself: what
    a certificate states (`:prop`) and `:assumes`, an entry's list of
    `:obligations`, and the `:kind` of a plain law are believed (a plain law
    whose row has no kind is never `:proven`; a liveness law relabelled as an
-   invariant is not seen). With `spec` they are compared with the declaration,
-   and a forged certificate that states the right theorem still passes."
+   invariant is not seen). With `spec` they are compared with the declaration;
+   a forged certificate that states the right theorem is seen by `verify`
+   alone."
   ([bundle] (run-verdict nil bundle))
   ([spec bundle]
-   (let [spec (or (:domain spec) spec)]
-     (if (or (not (version/current? bundle))
-             (and spec (not= :current (status spec bundle))))
-       :assurance-stale
-       (verdict-reason (cond-> (audit bundle)
-                         spec (into (declaration-mismatches spec bundle)))
-                       {} bundle (failure/failures bundle)
-                       (if spec
-                         (:rows (assurance-report spec bundle))
-                         (:assurance bundle)))))))
+   (let [spec (some-> (or (:domain spec) spec) domain/normalize)]
+     (verdict-under spec (delay (premise/report spec)) bundle))))
+
+(defn- premise-lists
+  "`:vacuous-premises` and `:unknown-premises` as `found` gives them, each
+   `:not-judged` when `bundle` lacks it or `found` has none."
+  [bundle found]
+  (into {}
+        (map (fn [list-key]
+               [list-key (get (when (contains? bundle list-key) (found)) list-key :not-judged)]))
+        [:vacuous-premises :unknown-premises]))
+
+(defn run-verdict-report
+  "What `run-verdict` answers, under `:verdict`, beside `:vacuous-premises` and
+   `:unknown-premises`, law id -> `{:reason ..}`. A list `bundle` lacks is
+   `:not-judged`, never empty. Without `spec` a list is believed as recorded.
+   With `spec` it is what the premises of `spec` give, from the pass the verdict
+   makes, and a recorded list that differs makes the verdict `:unsupported`.
+   When `bundle` is not `:current` for `spec` no pass is made: `:not-judged`."
+  ([bundle] (run-verdict-report nil bundle))
+  ([spec bundle]
+   (let [spec (some-> (or (:domain spec) spec) domain/normalize)
+         premises (delay (premise/report spec))
+         verdict (verdict-under spec premises bundle)]
+     (assoc (premise-lists bundle
+                           (cond
+                             (nil? spec) (constantly bundle)
+                             (= :assurance-stale verdict) (constantly nil)
+                             :else #(premise/recorded (premise/findings @premises))))
+            :verdict verdict))))
 
 (defn verify
   "Re-check `bundle` against `artifact`'s current spec through `backend`'s
@@ -1015,7 +1253,9 @@
    under `:below`), when the record it carries was made for another spec
    (`:assurance-stale`), or when it has entries and none of them is `:proven`,
    `:model-checked` or `:tested` (`:nothing-established`).
-   `:failures` carries the bundle's stable `{:subject :reason}` pairs.
+   `:failures` carries the bundle's stable `{:subject :reason}` pairs, and
+   `:vacuous-premises` and `:unknown-premises` what `run-verdict-report` answers
+   for the artifact's spec; neither list changes `:ok?`.
 
    The report is recomputed from the artifact's own spec on every call, so a
    hand-edited `:assurance` record never decides the verdict; `:assurance`
@@ -1023,20 +1263,23 @@
   [artifact backend bundle]
   (let [currency (status (:domain artifact) bundle)]
     (if (not= :current currency)
-      {:ok? false :reason currency :certificates {} :unsupported []}
-      (let [unsupported (into (audit bundle)
-                              (declaration-mismatches (:domain artifact) bundle))
+      (merge {:ok? false :reason currency :certificates {} :unsupported []}
+             (premise-lists bundle (constantly nil)))
+      (let [spec (domain/normalize (:domain artifact))
+            premises (delay (premise/report spec))
+            unsupported (into (audit bundle) (mismatches-under spec premises bundle))
             assurance (:rows (assurance-report artifact bundle))
             checked (proof/reverify artifact backend (:certificates bundle))
             bad (into (sorted-map) (remove (comp #{:valid} val)) checked)
             failures (failure/failures bundle)
             reason (verdict-reason unsupported bad bundle failures assurance)]
-        (cond-> {:ok? (= :verified reason)
-                 :reason reason
-                 :certificates checked
-                 :unsupported unsupported
-                 :assurance assurance
-                 :failures failures}
+        (cond-> (merge {:ok? (= :verified reason)
+                        :reason reason
+                        :certificates checked
+                        :unsupported unsupported
+                        :assurance assurance
+                        :failures failures}
+                       (premise-lists bundle #(premise/recorded (premise/findings @premises))))
           (seq bad) (assoc :failed bad)
           (= :below-assurance reason)
           (assoc :below (filterv #(= :fail (:verdict %)) assurance)))))))
@@ -1049,16 +1292,36 @@
   [bundle wanted]
   (->> (:laws bundle) (filter #(= wanted (:status (val %)))) (map key) sorted-vec))
 
+(defn without-evidence
+  "Every law of `bundle` whose row is `:unproven`, as `{:law :reason}` in the
+   order of their ids, with the `:machines` on which it is, when machines list
+   it. The reason is the row's own, `:vacuous-premise` for a law whose premise
+   never holds, or `:nothing-checked-it` when no tool was asked."
+  [bundle]
+  (vec (for [id (law-ids-with bundle :unproven)
+             :let [on (keep (fn [[machine-id {:keys [status]}]]
+                              (when (= :unproven status) machine-id))
+                            (listed/rows (:machines bundle) id))]]
+         (cond-> {:law id
+                  :reason (or (get-in bundle [:laws id :reason])
+                              (get-in bundle [:vacuous-premises id :reason])
+                              :nothing-checked-it)}
+           (seq on) (assoc :machines (vec on))))))
+
 (defn fill-report
   "`artifact` with `[:report :assurance :proven]`, `:model-checked` and
    `:inductive` set from `bundle`'s entries alone. A law is listed under
-   `:proven` only when its entry carries a certificate."
+   `:proven` only when its entry carries a certificate of its own or a complete
+   ranking proof; an invariant proven on its machines alone is under
+   `:inductive`."
   [artifact bundle]
-  (-> artifact
-      (assoc-in [:report :assurance :proven] (law-ids-with bundle :proven))
-      (assoc-in [:report :assurance :model-checked]
-                (law-ids-with bundle :model-checked))
-      (assoc-in [:report :assurance :inductive] (:inductive bundle))))
+  (let [own-proof? #(some (get-in bundle [:laws %]) [:certificate :obligations])]
+    (-> artifact
+        (assoc-in [:report :assurance :proven]
+                  (filterv own-proof? (law-ids-with bundle :proven)))
+        (assoc-in [:report :assurance :model-checked]
+                  (law-ids-with bundle :model-checked))
+        (assoc-in [:report :assurance :inductive] (:inductive bundle)))))
 
 ;; Every contract is declared once, in the block at the end of this namespace.
 
@@ -1090,8 +1353,8 @@
     (fs/write-text! (io/file file) (fs/pprint-str (ordered bundle)))))
 
 (defn read
-  "The bundle stored in `file`, or nil when there is none. A file that does not
-   parse or conform throws."
+  "Read a bundle, or nil when missing. Version 1 is readable only as stale
+   evidence; it must be regenerated. Reading never authenticates proof claims."
   [file]
   (let [file (io/file file)]
     (when (.isFile file)
@@ -1100,7 +1363,9 @@
                           (throw (ex-info "Evidence bundle is not EDN"
                                           {:error :hive-domain.evidence/unreadable
                                            :file (str file)} e))))]
-        (when-let [errors (explain bundle)]
+        (when-let [errors (explain (if (= 1 (:bundle/version bundle))
+                                     (assoc bundle :bundle/version bundle-version)
+                                     bundle))]
           (throw (ex-info "Evidence bundle does not conform"
                           {:error :hive-domain.evidence/invalid
                            :file (str file) :errors errors})))
@@ -1132,13 +1397,20 @@
 (m/=> run-verdict [:function
                    [:=> [:cat :map]
                     [:enum :verified :unsupported :conformance-failed :failures
-                     :below-assurance :assurance-stale :nothing-established]]
+                     :below-assurance :assurance-stale :nothing-established
+                     :replay-required]]
                    [:=> [:cat [:maybe :map] :map]
                     [:enum :verified :unsupported :conformance-failed :failures
-                     :below-assurance :assurance-stale :nothing-established]]])
+                     :below-assurance :assurance-stale :nothing-established
+                     :replay-required]]])
+(m/=> run-verdict-report [:function [:=> [:cat :map] :map]
+                          [:=> [:cat [:maybe :map] :map] :map]])
 (m/=> bundle [:=> [:cat :map :map] Bundle])
 (m/=> status [:=> [:cat :map [:maybe :map]] [:enum :current :stale :missing]])
 (m/=> verify [:=> [:cat :map :map [:maybe :map]] :map])
+(m/=> without-evidence [:=> [:cat :map]
+                        [:vector [:map [:law :keyword] [:reason :keyword]
+                                  [:machines {:optional true} [:vector :keyword]]]]])
 (m/=> fill-report [:=> [:cat :map :map] :map])
 (m/=> bundle-file [:=> [:cat :any :string] [:fn #(instance? java.io.File %)]])
 (m/=> write! [:=> [:cat :any :map] :string])

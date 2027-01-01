@@ -14,8 +14,9 @@ The transitions, each also a function with the same answer:
   order.v1/cancel  cancel(state, input: Caller)
   order.v1/pay  pay(state, input: Payment)
   order.v1/ship  ship(state, input: Caller)
-For a transition t, t_refusal answers the Refusal or None, and t_enabled a bool.
-Those two and the invariants expect values of their types.
+For a transition t, t_refusal answers the Refusal or None, and t_enabled a bool,
+False for a state or an input outside its type. t_refusal and the invariants
+expect values of their types.
 
 validate_order and its siblings answer None for a value of the type, else
 the first Problem, so None is the good answer. A type is exact: neither True nor
@@ -260,8 +261,12 @@ def cancel_refusal(state: Order, input: Caller) -> Refusal | None:
 
 
 def cancel_enabled(state: Order, input: Caller) -> bool:
-    """True when the guard of order.v1/cancel holds."""
-    return cancel_refusal(state, input) is None
+    """True when the guard of order.v1/cancel holds. False for a value outside its type."""
+    return (
+        validate_order(state) is None
+        and validate_caller(input) is None
+        and cancel_refusal(state, input) is None
+    )
 
 
 def cancel(state: Order, input: Caller) -> Step:
@@ -290,8 +295,12 @@ def pay_refusal(state: Order, input: Payment) -> Refusal | None:
 
 
 def pay_enabled(state: Order, input: Payment) -> bool:
-    """True when the guard of order.v1/pay holds."""
-    return pay_refusal(state, input) is None
+    """True when the guard of order.v1/pay holds. False for a value outside its type."""
+    return (
+        validate_order(state) is None
+        and validate_payment(input) is None
+        and pay_refusal(state, input) is None
+    )
 
 
 def pay(state: Order, input: Payment) -> Step:
@@ -320,8 +329,12 @@ def ship_refusal(state: Order, input: Caller) -> Refusal | None:
 
 
 def ship_enabled(state: Order, input: Caller) -> bool:
-    """True when the guard of order.v1/ship holds."""
-    return ship_refusal(state, input) is None
+    """True when the guard of order.v1/ship holds. False for a value outside its type."""
+    return (
+        validate_order(state) is None
+        and validate_caller(input) is None
+        and ship_refusal(state, input) is None
+    )
 
 
 def ship(state: Order, input: Caller) -> Step:

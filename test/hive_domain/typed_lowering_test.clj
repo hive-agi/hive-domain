@@ -15,7 +15,8 @@
             [hive-domain.workspace :as workspace]
             [hive-domain.mutate.redundancy :as redundancy]
             [hive-domain.compat :as compat]
-            [hive-domain.examples.refine :as refine])
+            [hive-domain.examples.refine :as refine]
+            [hive-domain.refused-machine :as refused])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -86,6 +87,16 @@
      :laws {(id "law") (merge {:targets #{:ansatz} :assert (claim read)} (law id schema))}
      :machines (if machine? (machine-with id (get types schema)) {})}))
 
+(defn- compiled
+  "The artifact of `spec`, whose law may be false: `check` then refuses it for
+   the step that breaks the law and for nothing else, and what the lowering does
+   with such a law is what is measured here."
+  [spec]
+  (let [{:keys [errors]} (domain/check spec)]
+    (if (seq errors)
+      (refused/step-breaks-only spec)
+      (domain/compile-domain spec))))
+
 (defn- gap
   "True of every integer and false of 0.5 + k for some k."
   [k]
@@ -106,7 +117,7 @@
 
 (deftest only-a-known-integer-type-is-quantified
   (doseq [place (keys places) schema (keys types)
-          :let [artifact (domain/compile-domain (spec "t" place schema (gap 0)))
+          :let [artifact (compiled (spec "t" place schema (gap 0)))
                 obligation (get (proof/obligations artifact) :t/law)]]
     (testing [place schema]
       (cond
@@ -177,7 +188,7 @@
 (defn- judge
   "What `backend` answers for one generated law, and where the law is false."
   [backend run [place schema claim]]
-  (let [artifact (domain/compile-domain (spec run place schema claim))
+  (let [artifact (compiled (spec run place schema claim))
         proved (proof/prove! artifact backend)
         bundle (evidence/bundle proved {:module "typed"})]
     {:case [place schema]

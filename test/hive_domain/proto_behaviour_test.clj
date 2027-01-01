@@ -242,6 +242,42 @@
     (is (= {} (:laws payment)))
     (is (seq (:operations payment)))))
 
+(def ^:private counter-proto
+  "A counter from 0 to 2 that may stop at 2; `%s` is the bound of its invariant."
+  "syntax = \"proto3\";
+package counter;
+import \"hive/domain/v1/options.proto\";
+message State { int64 n = 1 [(hive.domain.v1.domain_schema) = \"[:int {:min 0, :max 2}]\"]; }
+message NoInput {}
+service Counter {
+  option (hive.domain.v1.machine_state) = \"counter.State\";
+  option (hive.domain.v1.machine_initial) = \"{:n 0}\";
+  option (hive.domain.v1.machine_terminal) = \"[:= [:get [:var :state] :n] 2]\";
+  option (hive.domain.v1.machine_invariants) = \":counter/small\";
+  option (hive.domain.v1.law) = \"{:id :counter/small :kind :invariant :params {:state :counter/state} :assert [:<= [:get [:var :state] :n] %s] :targets #{:ansatz}}\";
+  rpc Bump(NoInput) returns (State) {
+    option (hive.domain.v1.guard) = \"[:< [:get [:var :state] :n] 2]\";
+    option (hive.domain.v1.updates) = \"{:n [:+ [:get [:var :state] :n] 1]}\";
+  }
+}
+")
+
+(deftest transpile-tells-its-caller-which-invariant-is-broken
+  (let [transpiled (fn [bound]
+                     (let [dir (temp-project)]
+                       (spit (io/file dir "counter.proto") (format counter-proto bound))
+                       (proto/transpile! (config (.getPath dir) "counter.proto"
+                                                 :counter/v1 "0.1.0"))))
+        broken (transpiled 1)]
+    (is (= [[[:counter/counter :invariants :counter/small]
+             :reachable-violates-invariant {:n 2}]]
+           (map (juxt :subject :reason :state) (:broken-invariants broken))))
+    (is (= (:errors (domain/check (:domain broken))) (:broken-invariants broken)))
+    (testing "the module is written all the same, so prove can show the counterexample"
+      (is (.isFile (io/file (:output-file broken)))))
+    (testing "a machine that keeps its invariants has no such key"
+      (is (not (contains? (transpiled 2) :broken-invariants))))))
+
 (defn- satisfying
   "`spec` with every law claiming to satisfy `requirements`."
   [spec requirements]
@@ -358,7 +394,11 @@
             second post is still refused, alike on both paths"
     (let [{:keys [errors]} (proto-twin #(str/replace % apply-r1-guard narrowed-guard))]
       (is (= [[[:caixa/machine :transition :caixa/apply-r1]
-               :enabled-transition-leaves-finite-state-domain]]
+               :enabled-transition-leaves-finite-state-domain]
+              [[:caixa/machine :law :caixa/applied-is-final-1.apply-r1.1 :checked-on]
+               :step-violates-law]
+              [[:caixa/machine :law :caixa/applied-is-final-1.apply-r1.2 :checked-on]
+               :step-violates-law]]
              (map (juxt :subject :reason) errors)))
       (is (= [1 2] (map #(get-in (first errors) [% :applied-1]) [:state :next])))
       (is (= errors (:errors (domain/check (hand-twin "caixa"))))))))

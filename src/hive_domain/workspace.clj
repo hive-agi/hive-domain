@@ -51,7 +51,9 @@
             [hive-domain.emit.protocols.protojure]
             [hive-domain.emit.records :as records]
             [hive-domain.emit.recife :as recife]
-            [hive-domain.evidence.joint :as joint])
+            [hive-domain.evidence.joint :as joint]
+            [hive-domain.stage :as stage]
+            [hive-domain.workspace.deps :as deps])
   (:import [java.io File]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
@@ -100,40 +102,23 @@
 ;; Scaffold
 ;; -----------------------------------------------------------------------------
 
-(defn- root-deps-template
-  [version]
-  (str "{:paths []\n"
-       "\n"
-       " :deps {org.clojure/clojure {:mvn/version \"1.12.1\"}}\n"
-       "\n"
-       " :aliases\n"
-       " ;; Every repository task runs through one alias. Modules are discovered\n"
-       " ;; from their domain-gen.edn, so this alias never lists them.\n"
-       " {:domain\n"
-       "  {:extra-deps {io.github.hive-agi/hive-domain {:mvn/version \""
-       version "\"}\n"
-       "                ;; test.check powers the generate-then-validate facet of\n"
-       "                ;; `verify`; without it that facet skips.\n"
-       "                org.clojure/test.check {:mvn/version \"1.1.3\"}}\n"
-       "   :main-opts [\"-m\" \"hive-domain.workspace\"]}\n"
-       "\n"
-       "  ;; `prove` alone needs the kernel, the model checker, TLC's writer and a\n"
-       "  ;; class directory (create classes/ before the JVM starts: recife AOT-\n"
-       "  ;; compiles its operators there). Kept off :domain so every other task\n"
-       "  ;; stays cheap; none of it enters a published module, which stays\n"
-       "  ;; dependency-free data. An ansatz below 0.2.715 does not decide\n"
-       "  ;; Int laws with numerals.\n"
-       "  :prove\n"
-       "  {:extra-paths [\"classes\"]\n"
-       "   :extra-deps {io.github.hive-agi/hive-domain {:mvn/version \""
-       version "\"}\n"
-       "                io.github.hive-agi/hive-ansatz {:mvn/version \"0.1.7\"}\n"
-       "                org.replikativ/ansatz {:mvn/version \"0.2.748\"}\n"
-       "                io.github.hive-agi/recife {:mvn/version \"0.23.1\"}\n"
-       "                io.github.hive-agi/hive-recife {:mvn/version \"0.2.5\"\n"
-       "                                                :exclusions [pfeodrippe/recife]}\n"
-       "                io.github.hive-agi/tla-edn {:mvn/version \"0.33.0\"}}\n"
-       "   :main-opts [\"-m\" \"hive-domain.workspace\" \"prove\"]}}}\n"))
+(defn- git-url
+  "The remote a git dependency checked out at `dir` was fetched from, without
+   the credentials of an http one, or nil."
+  [dir]
+  (let [{:keys [exit out]} (shell/sh "git" "-C" (str dir) "config" "--get" "remote.origin.url")]
+    (when (zero? exit)
+      (not-empty (str/replace (str/trim out) #"^(https?://)[^/@]*@" "$1")))))
+
+(defn- generator-coordinate
+  "The coordinate a new repository names the running hive-domain by. A git
+   dependency also needs the URL it was fetched from."
+  []
+  (let [{:git/keys [sha] :as coordinate} (tools/hive-domain-coordinate)
+        url (when sha
+              (git-url (.getParentFile (io/file (io/resource "hive_domain/tools.clj")))))]
+    (cond-> (deps/known coordinate)
+      url (assoc :git/url url))))
 
 (def ^:private bb-template
   (str "{:min-bb-version \"1.3.0\"\n"
@@ -206,20 +191,6 @@
        "  use:\n"
        "    - FILE\n"))
 
-(defn- module-deps-template
-  [version]
-  (str "{;; The published module is dependency-free DATA. hive-domain is a\n"
-       " ;; generator, never a runtime dependency of what ships.\n"
-       " :paths [\"src-generated\" \"resources\"]\n"
-       "\n"
-       " :deps {org.clojure/clojure {:mvn/version \"1.12.1\"}}\n"
-       "\n"
-       " :aliases\n"
-       " {:generate\n"
-       "  {:extra-deps {io.github.hive-agi/hive-domain {:mvn/version \""
-       version "\"}}\n"
-       "   :main-opts  [\"-m\" \"hive-domain.proto\" \"domain-gen.edn\"]}}}\n"))
-
 (defn- domain-gen-template
   "A module's domain-gen.edn. A module of a `modules/*` workspace also reads the
    repository's shared `proto` root, where the hive-domain vocabulary is
@@ -291,12 +262,12 @@
    contained in two buf modules."
   [root name module-names]
   (let [root (io/file root)
-        version (tools/hive-domain-version)
+        coordinate (generator-coordinate)
         modules (if (seq module-names) module-names [name])
         multi? (boolean (seq module-names))
         module-roots (mapv #(str (when multi? (str "modules/" % "/")) "proto") modules)
         proto-roots (if multi? (into ["proto"] module-roots) module-roots)]
-    (-> [(write-missing! (io/file root "deps.edn") (root-deps-template version))
+    (-> [(write-missing! (io/file root "deps.edn") (deps/root-deps coordinate))
          (write-missing! (io/file root "bb.edn") bb-template)
          (write-missing! (io/file root ".gitignore") gitignore-template)
          (write-missing! (io/file root "buf.yaml") (buf-template proto-roots))]
@@ -309,8 +280,7 @@
                                (domain-gen-template name module multi?))
                (write-missing! (io/file dir "VERSION") "0.1.0\n")
                (when multi?
-                 (write-missing! (io/file dir "deps.edn")
-                                 (module-deps-template version)))
+                 (write-missing! (io/file dir "deps.edn") (deps/module-deps coordinate)))
                (write-missing! (io/file dir "proto" module "v1" ".gitkeep") "")]))
           modules)))))
 
@@ -574,32 +544,63 @@
                      (map :status (concat (vals invariants) (vals liveness))))
                    (vals (:machines bundle))))))
 
+(defn- module-bundle
+  "The evidence bundle of `module`'s proven `artifact` with the `gathered` data."
+  [module artifact gathered]
+  (evidence/bundle artifact
+                   (cond-> (assoc gathered :module (:name module))
+                     (contains? (:config module) :tla)
+                     (assoc :tla-refusals (tla/refusals artifact)))))
+
+(def ^:private slowest-shown
+  "How many of the slowest obligations a prove run names."
+  5)
+
+(defn- write-result!
+  "Write `bundle` for `module` and answer what a prove run reports of it."
+  [module artifact bundle]
+  (let [file (evidence/bundle-file (module/output-dir module) (:name module))]
+    (assoc (evidence/run-verdict-report (:domain artifact) bundle)
+           :module (:name module) :file (evidence/write! file bundle)
+           :statuses (status-counts bundle) :audit (evidence/audit bundle)
+           :failures (:failures bundle []) :tla-refusals (:tla-refusals bundle [])
+           :open (vec (joint/open-lines bundle))
+           :without-evidence (evidence/without-evidence bundle)
+           :invariants (mapv :status (mapcat (comp vals :invariants) (vals (:machines bundle))))
+           :equivalent (count (mapcat :equivalent (vals (:mutants bundle))))
+           :below (filterv #(= :fail (:verdict %)) (:assurance bundle))
+           :slowest (proof/slowest (:proofs artifact) slowest-shown)
+           :overruns (proof/overruns (:proofs artifact)))))
+
+(defn- module-limits
+  "The stage limits `module` declares under `:limits`, over the defaults."
+  [module]
+  (stage/limits (:limits (:config module))))
+
 (defn prove-module!
   "Compile `module`, discharge obligations, and write its evidence bundle.
    `ports` and `data` feed `prove/gather`. When `:tla` is requested, check
-   renderability without writing a model or claiming TLC evidence; record
-   named refusals alongside independently earned proof and Recife evidence."
+   renderability without writing a model or claiming TLC evidence.
+
+   Every stage runs under a bound (`hive-domain.stage`), which `:limits` in the
+   module's config overrides. A stage past its bound leaves its obligation or
+   its machine without a verdict and the bundle is written with the rest;
+   `:overruns` lists each one. Only a compile or a bundle assembly past its
+   bound leaves nothing to write: the verdict is then `:timeout`."
   [module backend ports data]
-  (let [artifact (-> (domain/compile-domain (module/read-spec module)
-                                            (module/compile-options module))
-                     (proof/prove! backend))
-        gathered (prove/gather artifact ports data)
-        bundle (evidence/bundle artifact
-                                (cond-> (assoc gathered :module (:name module))
-                                  (contains? (:config module) :tla)
-                                  (assoc :tla-refusals (tla/refusals artifact))))
-        file (evidence/bundle-file (module/output-dir module) (:name module))]
-    {:module (:name module)
-     :file (evidence/write! file bundle)
-     :statuses (status-counts bundle)
-     :audit (evidence/audit bundle)
-     :failures (:failures bundle [])
-     :tla-refusals (:tla-refusals bundle [])
-     :open (vec (joint/open-lines bundle))
-     :invariants (mapv :status (mapcat (comp vals :invariants) (vals (:machines bundle))))
-     :equivalent (count (mapcat :equivalent (vals (:mutants bundle))))
-     :below (filterv #(= :fail (:verdict %)) (:assurance bundle))
-     :verdict (evidence/run-verdict (:domain artifact) bundle)}))
+  (let [overruns (atom [])
+        stages {:limits (module-limits module) :on-overrun #(swap! overruns conj %)}]
+    (try
+      (let [artifact (-> (stage/run stages :compile
+                                    #(domain/compile-domain (module/read-spec module)
+                                                            (module/compile-options module)))
+                         (proof/prove! backend (module/prove-options module)))
+            gathered (prove/gather artifact (assoc ports :stages stages) data)
+            bundle (stage/run stages :bundle #(module-bundle module artifact gathered))]
+        (update (write-result! module artifact bundle) :overruns into @overruns))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (stage/overrun-of error) (throw error))
+        {:module (:name module) :verdict :timeout :overruns @overruns}))))
 
 (defn- certificate-store
   ^File [module]
@@ -618,12 +619,44 @@
   (format "   %s requires %s, reached %s"
           (pr-str subject) (name required) (name reached)))
 
+(defn- overrun-line
+  "One line for the obligations or machines that overran one `stage`."
+  [[{:keys [stage limit-ms]} reports]]
+  (let [subject #(or (:transition %) (:law %) (:machine %))]
+    (format "TIMED OUT: %d at stage %s, limit %d ms%s%s"
+            (count reports) (name stage) limit-ms
+            (if-let [subjects (seq (keep subject (take slowest-shown reports)))]
+              (str ": " (pr-str (vec subjects))) "")
+            (if (some (comp false? :stopped?) reports) " (still running)" ""))))
+
+(defn- print-timing
+  "What ran past its bound, by stage, and then the slowest obligations."
+  [{:keys [overruns slowest]}]
+  (when (seq overruns)
+    (run! #(println (str "   " (overrun-line %)))
+          (group-by #(select-keys % [:stage :limit-ms]) overruns))
+    (doseq [{:keys [id elapsed-ms status]} slowest]
+      (println (format "   slowest: %d ms %s %s" elapsed-ms (pr-str id) (name status))))))
+
+(defn- print-premise-findings
+  "One line per law of `findings`, law id -> why, or one line saying the bundle
+   has no such record."
+  [label findings]
+  (if (= :not-judged findings)
+    (println (str "   " label ": no premise record"))
+    (doseq [[id why] (sort-by key findings)]
+      (println (str "   " label ":") id (pr-str why)))))
+
 (defn- print-prove-result
-  [{:keys [module file statuses failures equivalent below tla-refusals open]}]
-  (println (format "── %-24s %s  %s" module file (pr-str statuses)))
+  [{:keys [module file statuses failures equivalent below tla-refusals open
+           vacuous-premises unknown-premises] :as result}]
+  (println (format "── %-24s %s  %s" module (or file "no bundle written") (pr-str statuses)))
+  (print-timing result)
   (when (seq failures)
     (println (format "   %d failure(s): %s" (count failures)
                      (pr-str (frequencies (map :reason failures))))))
+  (print-premise-findings "Empty law" vacuous-premises)
+  (print-premise-findings "Premise not judged" unknown-premises)
   (doseq [row tla-refusals] (println "   TLA+ refused:" (pr-str row)))
   (doseq [line open] (println (str "   " line)))
   (doseq [row below] (println (subject-line row)))
@@ -638,12 +671,37 @@
   [results]
   (if (every? (comp #{:verified} :verdict) results) 0 1))
 
+(defn- premise-counts
+  "How many laws of `results` are empty and how many premises were not judged,
+   as the tail of a line; empty when there are none. A module whose bundle has
+   no such record is counted apart, never as zero."
+  [results]
+  (let [recorded (fn [k] (transduce (comp (map k) (filter map?) (map count)) + results))
+        empty-laws (recorded :vacuous-premises)
+        unknown (recorded :unknown-premises)
+        silent (count (filter #(some #{:not-judged} ((juxt :vacuous-premises :unknown-premises) %))
+                              results))]
+    (str (when (pos? (+ empty-laws unknown))
+           (format "; %d laws are empty, %d premises not judged" empty-laws unknown))
+         (when (pos? silent)
+           (format "; %d module(s) without a premise record" silent)))))
+
+(defn- open-law-line
+  "One line naming a law of `module` without evidence, the machines it is open on
+   when machines list it, and the reason."
+  [module {:keys [law machines reason]}]
+  (str "NO EVIDENCE " module ": " law
+       (when (seq machines) (str " on " (str/join " " machines)))
+       " " reason))
+
 (defn- print-prove-verdict
-  "The closing lines of a prove run, the last one a CI log shows: one line per
+  "The closing lines of a prove run, the ones a CI log shows last: one line per
    module that failed, naming the verdict and the failure reasons, then one
    line per unsatisfied assurance requirement naming its subject. When every
    module is verified, one line that also counts the machine invariants that
-   are not `:proven`: open ones leave a run verified."
+   are not `:proven` and what the premises leave open (`premise-counts`).
+   Then one line per law without evidence (`open-law-line`). An open law fails
+   no run by itself."
   [results]
   (doseq [{:keys [module verdict failures]} results
           :when (not= :verified verdict)]
@@ -660,7 +718,11 @@
       (println (str (format "OK %d module(s) verified" (count results))
                     (when (pos? unproven)
                       (format "; %d of %d machine invariants not proven"
-                              unproven (count statuses))))))))
+                              unproven (count statuses)))
+                    (premise-counts results)))))
+  (doseq [{:keys [module without-evidence]} results
+          open without-evidence]
+    (println (open-law-line module open))))
 
 (defn- prove-selected!
   [selected backends]
@@ -680,7 +742,7 @@
   [root module-name]
   (let [selected (modules-of root module-name)
         backends (mapv #(some-> (ansatz-ports (certificate-store %))
-                                proof/ansatz-backend)
+                                (proof/ansatz-backend (:limits (:config %))))
                        selected)]
     (if (some nil? backends)
       (do (println "── hive-ansatz and the Ansatz kernel are not on the classpath"

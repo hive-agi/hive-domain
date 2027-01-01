@@ -50,7 +50,8 @@
             [hive-domain.tools :as tools]
             [hive-domain.transition :as transition]
             [hive-domain.declared :as declared]
-            [hive-domain.law-parameter :as law-parameter]))
+            [hive-domain.law-parameter :as law-parameter]
+            [hive-domain.step-law :as step-law]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -227,15 +228,13 @@
   "The ids of the step laws of the view the move `[transition-id input]` from
    `state` breaks, in id order. A law applies to the moves of the transition
    it is checked on, and to its `:input` alone when it names one; its
-   state-typed parameters are bound to `state`."
+   state-typed parameters are bound to `state`. A law without a value at the
+   move throws, naming itself (`hive-domain.step-law/holds?`)."
   [rt state [transition-id input]]
-  (keep (fn [[id {:keys [transition expression state-params] :as relation}]]
+  (keep (fn [[id {:keys [transition] :as relation}]]
           (when (and (= transition-id transition)
                      (or (not (contains? relation :input)) (= input (:input relation)))
-                     (not (expr/holds? expression
-                                       (into {:state state :input input}
-                                             (map (fn [p] [p state]))
-                                             state-params))))
+                     (not (step-law/holds? id relation state input)))
             id))
         (get-in rt [:view :relations])))
 
@@ -362,6 +361,15 @@
       {:transition transition :dropped dropped :verdict :survived
        :mutant-hash (machine-hash machine)})))
 
+(defn- mutant-entries
+  "`mutant-entry` of every guard mutant of `view`, computed in parallel. What
+   one of them throws is thrown as it is, not inside the future's
+   ExecutionException, so a refusal keeps its data."
+  [view]
+  (try (vec (pmap mutant-entry (mutate/guard-mutants view)))
+       (catch java.util.concurrent.ExecutionException e
+         (throw (or (ex-cause e) e)))))
+
 (defn generate
   "The certificate of `view` (see `machine-view`). Throws `::refuted`, with
    the witness, when the machine itself breaks a property. `options`:
@@ -388,7 +396,7 @@
               :states (:states explored)
               :parents (:parents explored)
               :ranks @rank}
-       mutants? (assoc :mutants (vec (pmap mutant-entry (mutate/guard-mutants view))))
+       mutants? (assoc :mutants (mutant-entries view))
        source (assoc :source source)))))
 
 ;; -----------------------------------------------------------------------------

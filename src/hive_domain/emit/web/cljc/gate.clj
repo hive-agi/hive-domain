@@ -67,10 +67,12 @@
 (defn check!
   "Replay the core `text` against the `plan` it was written from, the `export` of
    its machine and what the model `compiled` answers beside it. Answers `{:host
-   :jvm :cases n :drawn n :exits n :checks n}`, or refuses :cljc/gate-refused with
-   `:step`, `:lines` and, for a replay, `:failures`. `:drawn` counts the steps asked
-   from outside the check scope, `:exits` those out of the state type: at 0 the
-   check of the next state was never seen to refuse."
+   :jvm :cases n :drawn n :exits n :checks n :capped? bool}`, or refuses
+   :cljc/gate-refused with `:step`, `:lines` and, for a replay, `:failures`.
+   `:drawn` counts the steps asked from outside the check scope, `:exits` those out
+   of the state type: at 0 the check of the next state was never seen to refuse.
+   `:capped?` is true when the near cases reached
+   `hive-domain.emit.web.probe/near-cases-limit` and the search stopped there."
   [text compiled plan export]
   (let [evidence (evidence/evidence compiled plan export)]
     (with-core text
@@ -82,4 +84,5 @@
                      {:step :replay :machine (:machine plan) :failures (count failures)
                       :lines (vec (take shown-failures failures))}))
           {:host :jvm :cases (count (:cases export)) :drawn (count (:cases evidence))
-           :exits (count (:exits evidence)) :checks (count rows)})))))
+           :exits (count (:exits evidence)) :checks (count rows)
+           :capped? (:capped? evidence)})))))

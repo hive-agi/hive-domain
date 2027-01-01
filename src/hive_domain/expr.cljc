@@ -6,7 +6,8 @@
    functions are intentionally outside the language."
   (:refer-clojure :exclude [compile])
   (:require [clojure.string :as str]
-            [hive-domain.expr.collection :as collection]))
+            [hive-domain.expr.collection :as collection]
+            [malli.core :as m]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
@@ -22,12 +23,9 @@
 
    `:quot` and `:mod` are integer division, as `clojure.core` reads them:
    `quot` truncates toward zero and raises at a zero divisor, `mod` takes the
-   floor modulus. TLA+'s `\\div` is EUCLIDEAN instead, so the two operators
-   disagree on a negative dividend (`[:quot -7 2]` is -3 here and -4 under
-   TLC) and the generators only draw a non-negative dividend for `:quot`.
-   `:mod` agrees with the emitted `%` at both signs. That divergence is
-   documented here and open; nothing in this namespace hides
-   it.
+   floor modulus. TLA+'s `\\div` rounds down instead, so an exported module
+   writes `:quot` as a `LET` that truncates toward zero for every sign of the
+   dividend and the divisor. `:mod` agrees with the emitted `%` at both signs.
 
    The collection operators `:count`, `:nth`, `:every` and `:some` are the
    closed vocabulary of `hive-domain.expr.collection`."
@@ -268,12 +266,26 @@
          :if (boolean (some computed? (drop 2 x)))
          false)))
 
+(def ^:private proposition-operators
+  "Operators whose application denotes a proposition (a Boolean value): such
+   an application may stand as an operand of `:=` / `not=` or as the element
+   of `:in`, where the operands then have the `:prop` sort."
+  #{:= :not= :< :<= :> :>= :and :or :not :implies :in})
+
+(defn- proposition-application?
+  [x]
+  (and (vector? x) (contains? proposition-operators (first x))))
+
 (defn- operand-sorts
   "Sorts of the operands of `=` / `not=`: an `:operand` is a term or a
    literal of any kind, compared symbolically against a literal or an
-   encoded path. Next to a computed term, every operand is a `:term`."
+   encoded path. Next to a computed term, every operand is a `:term`; next to
+   a proposition application, every operand is a `:prop` (Boolean equality)."
   [args]
-  (repeat (if (some computed? args) :term :operand)))
+  (cond
+    (some computed? args) (repeat :term)
+    (some proposition-application? args) (repeat :prop)
+    :else (repeat :operand)))
 
 (defn- argument-sorts
   "The sort each argument of `[op & args]` must have where `expected` is.
@@ -312,10 +324,20 @@
 
 (defn- application-sort-refusal
   [expected [op & args :as x]]
-  (let [actual (get operator-sort op (place-of expected))]
-    (if (not= actual (place-of expected))
-      {:reason :unsupported-operator :operator op :position (place-of expected)}
-      (some identity (map sort-refusal (argument-sorts x expected) args)))))
+  (let [place (place-of expected)
+        actual (get operator-sort op place)]
+    (cond
+      (= actual place)
+      (some identity (map sort-refusal (argument-sorts x expected) args))
+
+      ;; In an operand position (`:=`, `:not=`, the element of `:in`) a
+      ;; proposition-sorted application is a Boolean value: its arguments are
+      ;; checked as propositions.
+      (and (= :operand expected) (= :prop actual))
+      (some identity (map sort-refusal (argument-sorts x :prop) args))
+
+      :else
+      {:reason :unsupported-operator :operator op :position place})))
 
 (defn- sort-refusal
   "The first part of `x` that cannot stand where it does — a proposition
@@ -720,3 +742,13 @@
                     {:error :hive-domain/invalid-expression
                      :expression expression})))
   (fn [environment] (holds-valid? expression environment)))
+
+(defn compile-expression
+  "Compile expression data into `(fn [environment] value)`, which answers what
+   `evaluate` answers, a fault included. The expression is validated here, once,
+   and an invalid one throws here: the returned fn does not walk it again."
+  [expression]
+  (when-not (expression? expression) (invalid! expression {}))
+  (fn [environment] (evaluate-valid expression environment)))
+
+(m/=> compile-expression [:=> [:cat :any] fn?])

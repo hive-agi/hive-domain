@@ -157,7 +157,7 @@
         (is (true? (:valid? result)) (pr-str (:errors result)))
         (is (= {:status :ran
                 :ran [:initial-in-domain :dead-transitions :domain-exits :law-premises
-                      :terminal-coverage]}
+                      :terminal-coverage :reached-laws]}
                (get-in result [:machines machine-id :bounded-checks])))))
     (testing "a precondition put back into the premise is refused with a witness"
       (let [[law-id law] (first (filter #(= :implies (first (:assert (val %)))) (sort-by key laws)))
@@ -219,11 +219,10 @@
            (evidence/mutant-report compiled (mutate/unjustified compiled))))))
 
 (defn- stub-backend
-  "A kernel double that accepts every lowered theorem. The bundle it yields is
-   honest about what it holds; the live test proves with the real kernel."
+  "A kernel double for stamp emission, not for theorem truth."
   []
   {:prove (fn [lowered] (assoc (select-keys lowered [:theorem :params :prop :tactics])
-                               :status :proven))
+                               :status :proven :artifact "stub"))
    :verify (constantly true)})
 
 (defn- defmachine! [record declaration options]

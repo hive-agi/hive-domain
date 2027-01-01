@@ -52,14 +52,31 @@
                ["boundary-before-every-capital"
                 (fn [s] (str/lower-case (str/replace (str s) #"(?<=.)([A-Z])" "-$1")))]]})
 
+;; One property per answer. The first draws upper-case characters too, where
+;; they start no word: first of all, inside an acronym, at the end of one.
 (deftrifecta a-word-starts-only-at-an-upper-case-char
   hive-domain.emit.adt-helpers-test/word-start?
   {:apply? true
-   :gen (gen/tuple (gen/elements [nil "a" "A" "1"])
-                   (gen/elements ["a" "1" "-"])
-                   (gen/elements [nil "a" "A"]))
+   :gen (gen/one-of
+         [(gen/tuple (gen/elements [nil "a" "A" "1"])
+                     (gen/elements ["a" "1" "-"])
+                     (gen/elements [nil "a" "A"]))
+          (gen/tuple (gen/return nil) (gen/elements ["A" "Z"]) (gen/elements [nil "a" "A"]))
+          (gen/tuple (gen/elements ["A" "Z"]) (gen/elements ["A" "Z"])
+                     (gen/elements [nil "A" "1"]))])
    :pred false?
-   :num-tests 50})
+   :num-tests 100})
+
+(deftrifecta an-upper-case-char-after-a-word-or-ending-an-acronym-starts-a-word
+  hive-domain.emit.adt-helpers-test/word-start?
+  {:apply? true
+   :gen (gen/one-of
+         [(gen/tuple (gen/elements ["a" "z" "1" "9"]) (gen/elements ["A" "Z"])
+                     (gen/elements [nil "a" "A" "1"]))
+          (gen/tuple (gen/elements ["A" "Z"]) (gen/elements ["A" "Z"])
+                     (gen/elements ["a" "z"]))])
+   :pred true?
+   :num-tests 100})
 
 (def ^:private enum-plan
   {:kind :enum :type-kw :T

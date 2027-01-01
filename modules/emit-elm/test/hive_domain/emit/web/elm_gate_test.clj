@@ -120,6 +120,11 @@
     ;; the guards of the publication keep every step inside the type
     (is (= 0 (:exits (verdict ((machines :publish)) identity))))))
 
+(deftest ^:integration the-gate-answer-says-when-the-near-cases-reached-the-cap
+  (with-hosts
+    (is (false? (:capped? (verdict ((machines :leap)) identity))))
+    (is (true? (:capped? (verdict ((machines :walk)) identity))))))
+
 (deftest ^:integration the-gate-says-how-many-cases-it-drew
   (with-hosts
     (let [{:keys [compiled plan export] :as core} ((machines :walk))

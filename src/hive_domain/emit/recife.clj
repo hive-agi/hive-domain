@@ -6,11 +6,10 @@
    itself never requires recife.
 
    With no fairness declarations, a single weakly fair explorer considers all
-   moves. Recife's :fair / :fair+ metadata applies to a process step, not to
-   individual nondeterministic choices within it. Explicit fairness therefore
-   uses one process per transition/input move. Either way the machine state
-   lives under the namespaced slot :hive-domain/state, the one shape every
-   component reads."
+   moves. Explicit fairness uses one process per transition/input move, and one
+   fairness component per fair move (`hive-domain.emit.recife.fairness`), never
+   Recife's :fair metadata. Either way the machine state lives under the
+   namespaced slot :hive-domain/state, the one shape every component reads."
   (:require [clojure.java.io :as io]
             [clojure.pprint :as pprint]
             [clojure.string :as str]
@@ -23,20 +22,15 @@
             [hive-domain.module :as module]
             [hive-domain.transition :as transition]
             [malli.core :as m]
-            [hive-domain.expr.collection :as collection])
+            [hive-domain.expr.collection :as collection]
+            [hive-domain.expr.clojure :as clojure-form]
+            [hive-domain.emit.recife.fairness :as fairness])
   (:import [java.math BigInteger]
            [java.nio.charset StandardCharsets]
            [java.security MessageDigest]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
-
-(def ^:private operator-symbols
-  {:+ '+ :- '- :* '* :quot 'quot :mod 'mod :min 'min :max 'max
-   := '= :not= 'not= :< '< :<= '<= :> '> :>= '>=
-   :not 'not :if 'if :get 'get})
-
-(declare expression-form)
 
 (defn- bound-variable
   "The symbol `bindings` gives variable `name`. A name nothing binds is
@@ -49,22 +43,30 @@
                     {:reason :unbound-variable :variable name
                      :bound (vec (sort (keys bindings)))}))))
 
+(defn- walk-expression
+  "`expression-form` of the expression at `path` within its root, which gives a
+   quantifier local its name. `booleans` is `hive-domain.expr.clojure/fold-form`'s."
+  [booleans bindings path expression]
+  (if-not (vector? expression)
+    (collection/literal-form expression)
+    (let [[op & args] expression
+          sub #(walk-expression booleans bindings (conj path %1) %2)]
+      (case op
+        :literal (collection/literal-form (first args))
+        :var (bound-variable bindings (first args))
+        (:every :some) (collection/quantifier-form expression bindings path
+                                                   (partial walk-expression booleans))
+        (:and :or) (clojure-form/fold-form expression booleans sub)
+        (:count :nth :in :implies) (collection/operator-form expression sub)
+        ;; eager, so a refusal is thrown here and not where the form is printed
+        (cons (clojure-form/operators op) (mapv sub (range) args))))))
+
 (defn expression-form
   "Clojure source form for a domain expression. `bindings` maps variable
    names to symbols; a variable it does not hold is refused as
    `:unbound-variable`. Collection reads are checked and folds retain nil."
   [expression bindings]
-  (if-not (vector? expression)
-    (collection/literal-form expression)
-    (let [[op & args] expression
-          sub #(expression-form % bindings)]
-      (case op
-        :literal (collection/literal-form (first args))
-        :var (bound-variable bindings (first args))
-        (:every :some) (collection/quantifier-form expression bindings (fn [env e] (expression-form e env)))
-        (:count :nth :in :and :or :implies) (collection/operator-form expression sub)
-        ;; eager, so a refusal is thrown here and not where the form is printed
-        (cons (operator-symbols op) (mapv sub args))))))
+  (clojure-form/within-budget #{} #(walk-expression % bindings [] expression)))
 
 (defn- component-symbol
   [law-id]
@@ -194,21 +196,17 @@
 (defn- explicit-fairness? [plan]
   (some #(contains? % :fairness) (vals (:transitions plan))))
 
-(defn- fair-step-form [machine-id plan {:keys [transition] :as move}]
-  (let [declaration (get-in plan [:transitions transition])
-        fairness (when (contains? declaration :fairness)
-                   (case (:fairness declaration)
-                     :weak {:fair true}
-                     :strong {:fair+ true}
-                     (throw (ex-info "Unknown Recife transition fairness"
-                                     {:transition transition :fairness (:fairness declaration)}))))
-        step (symbol (str "hive-domain-" (move-name machine-id move)))]
-    (list `deftransition-process (with-meta step fairness) machine-id move 'advance)))
+(defn- step-form
+  "The process of one move. It declares no fairness: `fairness/forms` does."
+  [machine-id move]
+  (list `deftransition-process (symbol (str "hive-domain-" (move-name machine-id move)))
+        machine-id move 'advance))
 
-(defn- process-declarations [machine-id plan]
+(defn- process-declarations [machine-id {:keys [transitions] :as plan}]
   (let [moves (transition/moves plan)]
     (if (explicit-fairness? plan)
-      (mapv (partial fair-step-form machine-id plan) moves)
+      (into (mapv (partial step-form machine-id) moves)
+            (fairness/forms (partial move-name machine-id) transitions moves))
       [(list `deftransition-process (with-meta explorer-symbol {:fair true})
              machine-id moves 'advance)])))
 
@@ -221,20 +219,20 @@
    is terminal and stuck. Recife's `defproc` cannot start a process done, so
    this one finishing step is the way to say 'done at init'."
   [terminal?]
-  (let [moved (list 'assoc 'db state-slot 'next-state)
+  (let [moved (list `assoc 'db state-slot 'next-state)
         finish (fn [db state]
                  (list 'hive-domain.emit.recife/finish-at-terminal
                        '{:transitions transitions :terminal terminal} 'r/done
                        db state))
         stepped (if terminal? (finish moved 'next-state) moved)]
-    (list 'defn- 'advance '[db {:keys [transition input]}]
-          (list 'let ['declaration '(get transitions transition)
+    (list `defn- 'advance '[db {:keys [transition input]}]
+          (list `let ['declaration (list `get 'transitions 'transition)
                       'state (list state-slot 'db)
                       'next-state '(transition/step declaration state input)]
-                (list 'cond
+                (list `cond
                       'next-state stepped
                       '(transition/enabled? declaration state input)
-                      '(assoc db :hive-domain/left-domain true)
+                      (list `assoc 'db :hive-domain/left-domain true)
                       :else (if terminal? (finish 'db 'state) 'db))))))
 
 (def chunk-nodes
@@ -375,7 +373,7 @@
                                       (list 'quote (:terminal plan)))))
         (conj (advance-form terminal?)
               (list 'rh/definvariant domain-invariant-symbol ['db]
-                    '(not (true? (:hive-domain/left-domain db)))))
+                    (list `not (list `true? '(:hive-domain/left-domain db)))))
         (into (process-declarations (:machine/id plan target-ns) plan)))))
 
 (defn forms
@@ -400,7 +398,7 @@
                      domain-invariant-symbol)
         liveness (mapv (comp component-symbol :id) (:liveness plan))
         processes (map second (process-declarations (:machine/id plan (:name machine)) plan))]
-    (list 'defn 'model-spec
+    (list `defn 'model-spec
           (str "ModelSpec for " (:name machine) ".")
           []
           {:name (:name machine)

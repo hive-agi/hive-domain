@@ -105,24 +105,48 @@
   ^File [{:keys [dir config]}]
   (io/file dir (or (:output-dir config) "src-generated")))
 
+(defn- named-spec-file
+  "The file `named`, the `:spec-file` of the module at `dir`; throws unless it is
+   a relative path in a string. It may lead out of `dir`."
+  ^File [dir named]
+  (when-not (and (string? named) (not (.isAbsolute (io/file named))))
+    (throw (ex-info (str "The :spec-file of domain-gen.edn must be a string with a path"
+                         " relative to its directory, not " (pr-str named))
+                    {:error :hive-domain.module/invalid-spec-file
+                     :spec-file named})))
+  (io/file dir named))
+
 (defn spec-file
-  "Path the module's generated DomainSpec namespace is written to."
-  ^File [{:keys [config] :as module}]
-  (io/file (output-dir module)
-           (str (fs/namespace-path (:namespace config)) ".cljc")))
+  "Path of the file the module's spec is read from: `:spec-file` of its
+   domain-gen.edn, relative to the module's directory, for a spec written by
+   hand; else the generated namespace under the output directory, where `gen`
+   always writes."
+  ^File [{:keys [dir config] :as module}]
+  (if-let [named (:spec-file config)]
+    (named-spec-file dir named)
+    (io/file (output-dir module)
+             (str (fs/namespace-path (:namespace config)) ".cljc"))))
+
+(defn- missing-spec!
+  "Throw that `file`, where the spec of `module` should be, is not there."
+  [{:keys [config] :as module} ^File file]
+  (throw (ex-info (if-let [named (:spec-file config)]
+                    (str "The :spec-file of domain-gen.edn is not there: " named)
+                    "Module has not been generated yet")
+                  {:error :hive-domain.module/missing-spec
+                   :module (:name module)
+                   :file (.getPath file)})))
 
 (defn read-spec
-  "The `spec` value from a module's emitted namespace file.
+  "The `spec` value from a module's spec file (`spec-file`).
 
-   Read as data, never loaded — the emitted file is `(ns X)` followed by
-   `(def spec <edn>)`. `*read-eval*` stays off: this reads generated data."
+   Read as data, never loaded: the file holds `(def spec <edn>)`, so a spec
+   written by hand is a literal map there, not a call that builds one.
+   `*read-eval*` stays off: this reads data."
   [module]
   (let [^File file (spec-file module)]
     (when-not (.isFile file)
-      (throw (ex-info "Module has not been generated yet"
-                      {:error :hive-domain.module/missing-spec
-                       :module (:name module)
-                       :file (.getPath file)})))
+      (missing-spec! module file))
     (binding [*read-eval* false]
       (with-open [reader (PushbackReader. (io/reader file))]
         (loop []
@@ -156,3 +180,16 @@
   "Compile options `module` declares — the `:facets` it selects, when it names any."
   [{:keys [config]}]
   (select-keys config [:facets]))
+
+(defn prove-options
+  "The options of `hive-domain.proof/prove!` that `module` declares: its
+   `:retry-limit`, when it names one. Throws unless that is a whole number of 0
+   or more."
+  [{:keys [config]}]
+  (let [{:keys [retry-limit] :as options} (select-keys config [:retry-limit])]
+    (when-not (or (nil? retry-limit) (nat-int? retry-limit))
+      (throw (ex-info (str "The :retry-limit of domain-gen.edn must be a whole number"
+                           " of 0 or more, not " (pr-str retry-limit))
+                      {:error :hive-domain.module/invalid-retry-limit
+                       :retry-limit retry-limit})))
+    options))

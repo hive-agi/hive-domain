@@ -3,86 +3,53 @@
    the runtime's dispatch worker; commands and the independent tick never run
    transport. See doc/glue.md for the trust boundary and journal protocol."
   (:require [hive-domain.glue :as glue]
-            [hive-domain.transition :as transition]))
+            [hive-domain.glue.data :as data]
+            [hive-domain.glue.fault :as fault]))
 
 ;; SPDX-License-Identifier: LicenseRef-MITNC-1.1
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW)
 
-(def ^:private driver-id :hive-domain.glue/driver-v1)
+(def ^:private remedies
+  "What to do about a runtime key that an earlier version took."
+  {:failure-paths (str "A failure route is part of its :glue row now: write it there as"
+                       " :failure {:transition .. :input ..} and regenerate.")})
 
 (defn- invalid! [reason data]
-  (throw (ex-info (str "Invalid glue driver: " (name reason) " " (pr-str data))
+  (throw (ex-info (str "Invalid glue driver: " (name reason) " " (pr-str data)
+                       (some->> (remedies (:key data)) (str ". ")))
                   (assoc data :error ::invalid :reason reason))))
 
-(defn- edn-scalar? [x]
-  (some #(% x) [nil? boolean? keyword? string? char? uuid? integer? decimal? float? ratio?]))
-
-(defn- plain
-  "Copy finite EDN values without metadata. Do not put opaque objects,
-   records, lazy sequences or mutable dates in the journal."
-  [x]
-  (cond
-    (and (map? x) (not (record? x))) (into {} (map (fn [[k v]] [(plain k) (plain v)])) x)
-    (vector? x) (mapv plain x)
-    (set? x) (into #{} (map plain) x)
-    (list? x) (apply list (map plain x))
-    (symbol? x) (with-meta x nil)
-    (edn-scalar? x) x
-    :else (throw (ex-info "Input must be finite plain EDN" {:error ::not-edn}))))
-
-(defn- failure-input! [{:keys [rules manifest]} id {failure :transition input :input :as route}]
-  (let [rule (when (qualified-keyword? failure) (get rules failure))
-        row (when rule (get-in manifest [:transitions failure]))
-        site {:transition id :failure-transition failure}]
-    (when-not (and (map? route) (= #{:transition :input} (set (keys route)))
-                   (= :internal (:direction row)) (= :pure (:effect row)))
-      (invalid! :missing-failure-path site))
-    (let [value (try (plain input) (catch clojure.lang.ExceptionInfo _ (invalid! :bad-failure-input site)))
-          index (transition/domain-index rule)]
-      (when-not (contains? (:input-domain index) value)
-        (invalid! :bad-failure-input site))
-      {:rule rule :index index :input value :site site})))
-
-(defn- check-failure-coverage! [effect-rule {:keys [rule index input site]}]
-  (let [effect-index (transition/domain-index effect-rule)]
-    ;; Failure must be enabled before the effect, not only on hypothetical success.
-    (doseq [before (:state-domain effect-rule)
-            :when (some #(transition/enabled? effect-rule effect-index before %) (:input-domain effect-rule))]
-      (let [after (transition/step rule index before input)]
-        (when-not (and after (transition/in-state-domain? rule index after))
-          (invalid! :disabled-failure-path (assoc site :state before)))))))
-
-(defn- failure-paths! [{:keys [rules] :as plan} paths effectful]
-  (doseq [[id _] effectful]
-    (check-failure-coverage! (get rules id) (failure-input! plan id (get paths id))))
-  (when-let [id (first (remove (set (keys effectful)) (keys paths)))]
-    (invalid! :extra-failure-path {:transition id}))
-  (plain paths))
-
-(defn- valid-runtime? [{:keys [leaves failure-paths timeout-ns clock] :as runtime}]
-  (and (map? runtime)
-       (every? #{:clock :timeout-ns :leaves :failure-paths} (keys runtime))
-       (map? leaves) (or (nil? failure-paths) (map? failure-paths))
-       (int? timeout-ns) (pos? timeout-ns) (or (nil? clock) (fn? clock))))
+(def ^:private runtime-keys
+  "Each runtime key with what its value must be."
+  {:leaves map?
+   :timeout-ns #(and (int? %) (pos? %))
+   :clock #(or (nil? %) (fn? %))
+   :report #(or (nil? %) (fn? %))
+   :redact-refused #(or (nil? %) (fn? %))})
 
 (defn- checked-leaves [effectful leaves]
   (let [required (into #{} (map (comp :effect val)) effectful)]
-    (doseq [[id {:keys [effect]}] effectful]
-      (when-not (fn? (get leaves effect))
+    (doseq [[id {:keys [effect]}] effectful
+            :let [leaf (get leaves effect)]]
+      ;; A var could be rebound after construction: pass the function itself.
+      (when (var? leaf)
+        (invalid! :leaf-is-a-var {:transition id :effect effect :var leaf}))
+      (when-not (fn? leaf)
         (invalid! :missing-leaf {:transition id :effect effect})))
     (when-let [extra (first (remove required (keys leaves)))]
       (invalid! :extra-leaf {:effect extra}))
     (select-keys leaves required)))
 
 (defn- checked-runtime
-  [{:keys [manifest] :as plan} {:keys [leaves failure-paths timeout-ns clock] :as runtime}]
-  (when-not (valid-runtime? runtime)
-    (invalid! :bad-runtime {}))
-  (let [effectful (into (sorted-map) (remove (fn [[_ row]] (= :pure (:effect row))))
-                        (:transitions manifest))]
-    {:clock (or clock #(System/nanoTime)), :timeout-ns timeout-ns
-     :failures (failure-paths! plan (or failure-paths {}) effectful)
-     :leaves (checked-leaves effectful leaves)}))
+  [{:keys [manifest]} {:keys [leaves timeout-ns clock report redact-refused] :as runtime}]
+  (when-not (map? runtime) (invalid! :bad-runtime {:key :runtime}))
+  (when-let [key (or (first (remove runtime-keys (keys runtime)))
+                     (some (fn [[key ok?]] (when-not (ok? (get runtime key)) key)) runtime-keys))]
+    (invalid! :bad-runtime {:key key}))
+  {:clock (or clock #(System/nanoTime)), :timeout-ns timeout-ns
+   :report (or report (constantly nil)), :redact (or redact-refused identity)
+   :leaves (checked-leaves (into (sorted-map) (remove #(= :pure (:effect (val %)))) (:transitions manifest))
+                           leaves)})
 
 (defn- append-row [owner {:keys [identity]} intent decision]
   (update owner :journal conj
@@ -90,19 +57,23 @@
                  (select-keys intent [:intent-id :base-version :transition :input :effects :direction :deadline-ns])
                  {:state-version (:version owner)} decision)))
 
-(defn- committed [owner state]
-  (-> owner (assoc :state (plain state) :pending nil) (update :version inc)))
+(defn- committed
+  "`owner` in `state`, which is plain: it comes from `glue/fire`."
+  [owner state]
+  (-> owner (assoc :state state :pending nil) (update :version inc)))
 
-(defn- terminate [owner {:keys [plan failures] :as ctx} intent outcome]
-  (let [failure-step (get failures (:transition intent))
+(defn- terminate [owner {:keys [plan] :as ctx} {:keys [transition] :as intent} outcome]
+  (let [failure-step (select-keys (get-in plan [:manifest :transitions transition :failure]) [:transition :input])
         success? (= :ack outcome)
         next (if success? (:next-state intent)
                  (:ok (glue/fire plan (:state owner) (:transition failure-step) (:input failure-step))))
-        quarantine? (#{:ambiguous :expired} outcome)
         ;; Construction checks failure coverage. If the invariant is ever
         ;; broken, do not commit the speculative success state.
-        settled (cond-> (if next (committed owner next) (assoc owner :pending nil))
-                  (or quarantine? (nil? next)) (assoc :quarantined? true))]
+        quarantine? (or (nil? next) (contains? #{:ambiguous :expired} outcome))
+        moved (cond-> (if next (committed owner next) (assoc owner :pending nil))
+                quarantine? (assoc :quarantined? true))
+        settled (assoc moved :last-settled {:intent-id (:intent-id intent) :transition transition
+                                            :outcome outcome :version (:version moved)})]
     (append-row settled ctx intent
                 (cond-> {:outcome outcome :quarantined? (:quarantined? settled)}
                   (not success?) (assoc :failure-step failure-step)
@@ -115,11 +86,18 @@
       (terminate owner ctx intent :expired)
       owner)))
 
-(defn- request [direction base id raw-input]
-  (let [decision {:base-version (when (int? base) base) :transition (when (keyword? id) id)
-                  :direction direction :effects []}]
-    (try (assoc decision :input (plain raw-input))
-         (catch clojure.lang.ExceptionInfo _ (assoc decision :input nil :input-error :invalid-input)))))
+(defn- redacted [{:keys [redact]} input]
+  (fault/contained ::redacted #(data/plain (redact input))))
+
+(defn- request
+  "One submission as data. The redaction hook runs here, outside the owner
+   lock; its answer is journaled only when the submission is refused. Neither
+   the hook nor an input that cannot be read throws to the caller."
+  [ctx direction [base id raw-input]]
+  (let [[input error] (fault/contained [nil :invalid-input] #(vector (data/plain raw-input) nil))]
+    {:base-version (when (int? base) base) :transition (when (keyword? id) id)
+     :direction direction :effects [] :input input :input-error error
+     :refused-input (when-not error (redacted ctx input))}))
 
 (defn- refusal [owner plan {:keys [base-version transition direction input-error]}]
   (let [row (when (qualified-keyword? transition) (get-in plan [:manifest :transitions transition]))]
@@ -132,12 +110,12 @@
       :else input-error)))
 
 (defn- decide [owner {:keys [plan timeout-ns] :as ctx} now request]
-  (let [intent (assoc request :intent-id (:next-id owner))
+  (let [intent (-> request (dissoc :refused-input :input-error) (assoc :intent-id (:next-id owner)))
         counted (update owner :next-id inc)
         reason (refusal owner plan request)
         {:keys [ok effects error]} (when-not reason (glue/fire plan (:state owner) (:transition request) (:input request)))]
     (if-let [why (or reason error)]
-      (append-row counted ctx intent {:outcome :refused :reason why})
+      (append-row counted ctx (assoc intent :input (:refused-input request)) {:outcome :refused :reason why})
       (if (seq effects)
         (let [pending (assoc intent :next-state ok :effects effects
                              :deadline-ns (unchecked-add (long now) (long timeout-ns)))]
@@ -151,9 +129,13 @@
            (append-row ctx pending {:outcome :dispatched})) pending]
       [owner nil])))
 
+(def ^:private reports
+  "What a leaf may tell its done!."
+  #{:ack :failure :ambiguous})
+
 (defn- complete [owner ctx intent reported]
   (let [pending (:pending owner)
-        outcome (if (and (keyword? reported) (#{:ack :failure :ambiguous} reported)) reported :ambiguous)
+        outcome (if (and (keyword? reported) (reports reported)) reported :ambiguous)
         correlated? (and (:claimed? pending)
                          (= (:intent-id intent) (:intent-id pending))
                          (= (:version owner) (:base-version pending) (:base-version intent)))]
@@ -161,71 +143,105 @@
       (terminate owner ctx pending outcome)
       (append-row owner ctx intent {:outcome :fenced-late :reported outcome}))))
 
-(defn- invoke-leaf! [leaf intent done!]
+(defn- unreported
+  "Journal an outcome a leaf returned instead of giving it to done!. It settles
+   nothing; an asynchronous done! still can, before the deadline."
+  [owner ctx intent returned]
+  (if (= (:intent-id intent) (:intent-id (:pending owner)))
+    (append-row owner ctx intent {:outcome :unreported :returned returned})
+    owner))
+
+(defn- invoke-leaf! [leaf intent done! unreported!]
   ;; No owner lock or retrying transaction; only this correlated done!
   ;; can report the result of the specific intent it was given.
-  (try (leaf (dissoc intent :next-state) done!)
+  (try (let [returned (leaf (dissoc intent :next-state) done!)]
+         (when (and (keyword? returned) (reports returned))
+           (unreported! returned)))
        (catch InterruptedException _
          (.interrupt (Thread/currentThread))
          (done! :ambiguous))
-       (catch Exception _ (done! :ambiguous)))
+       (catch Throwable error
+         (done! :ambiguous)
+         (when (fault/fatal? error) (throw error))))
   (:intent-id intent))
 
 (defn- description [{:keys [manifest]}]
   {:id (:machine manifest)
    :operations (into {} (filter (fn [[_ row]] (= :command (:direction row)))) (:transitions manifest))})
 
+(defn- report-rows! [report rows]
+  (doseq [row rows :when (#{:failure :ambiguous :expired :unreported} (:outcome row))]
+    (fault/contained nil #(report row))))
+
+(defn- transact!
+  "Settle an expired intent, then apply `f` (owner, {:now :expired}) ->
+   [owner result], all under the lock. Rows that need attention are reported
+   after it is released."
+  [{:keys [clock report] :as ctx} lock owner f]
+  (let [[rows result]
+        (locking lock
+          (let [now (clock)
+                before @owner
+                current (expire before ctx now)
+                expired (when-not (identical? before current) (peek (:journal current)))
+                [after result] (f current {:now now :expired expired})]
+            (vreset! owner after)
+            [(subvec (:journal after) (count (:journal before))) result]))]
+    (report-rows! report rows)
+    result))
+
+(defn- snapshot
+  "What a port may see. :in-flight is an effect without an outcome yet, and
+   :last-settled says how the last one ended: a state alone cannot."
+  [{:keys [state version quarantined? pending last-settled]}]
+  {:state state :version version :quarantined? quarantined?
+   :in-flight (some-> pending (select-keys [:intent-id :transition]))
+   :last-settled last-settled})
+
 (defn- owner-ports
-  [{:keys [clock plan leaves] :as ctx}]
+  [{:keys [plan leaves] :as ctx}]
   (let [lock (Object.)
-        owner (volatile! {:state (plain (:initial plan)) :version 0 :next-id 0
-                          :quarantined? false :pending nil :journal []})]
+        owner (volatile! {:state (:initial plan) :version 0 :next-id 0
+                          :quarantined? false :pending nil :last-settled nil :journal []})
+        transact! (partial transact! ctx lock owner)
+        with-row (juxt identity (comp peek :journal))]
     (letfn [(submit! [direction base id input]
-              (let [command (request direction base id input)]
-                (locking lock
-                  (let [now (clock)]
-                    (-> (vreset! owner (decide (expire @owner ctx now) ctx now command))
-                        :journal peek)))))
-            (tick! []
-              (locking lock
-                (let [before @owner after (expire before ctx (clock))]
-                  (when-not (identical? before after)
-                    (vreset! owner after)
-                    (peek (:journal after))))))
-            (claim! []
-              (locking lock
-                (let [[after intent] (claim (expire @owner ctx (clock)) ctx)]
-                  (vreset! owner after)
-                  intent)))
+              (let [command (request ctx direction [base id input])]
+                (transact! #(with-row (decide %1 ctx (:now %2) command)))))
+            (tick! [] (transact! (fn [current {:keys [expired]}] [current expired])))
             (complete! [intent outcome]
-              (locking lock
-                (-> (vreset! owner (complete (expire @owner ctx (clock)) ctx intent outcome))
-                    :journal peek)))
+              (transact! (fn [current _] (with-row (complete current ctx intent outcome)))))
+            (unreported! [intent returned]
+              (transact! (fn [current _] [(unreported current ctx intent returned) nil])))
             (dispatch! []
-              (when-let [intent (claim!)]
-                (invoke-leaf! (get leaves (first (:effects intent))) intent #(complete! intent %))))]
+              (when-let [intent (transact! (fn [current _] (claim current ctx)))]
+                (invoke-leaf! (get leaves (first (:effects intent))) intent
+                              (partial complete! intent) (partial unreported! intent))))]
       {:port {:description (description plan)
               :submit! (partial submit! :command)
-              :snapshot (fn [] (locking lock (select-keys @owner [:state :version :quarantined?])))}
+              :snapshot (fn [] (locking lock (snapshot @owner)))}
        :runtime {:dispatch! dispatch! :tick! tick!
                  :observe! (partial submit! :observation)
                  :internal! (partial submit! :internal)
                  :journal (fn [] (locking lock (:journal @owner)))}})))
 
 (defn- make-driver [plan runtime]
-  (let [identity (assoc (select-keys (:manifest plan) [:spec-hash :binding-hash]) :driver driver-id)]
+  (let [identity (assoc (select-keys (:manifest plan) [:spec-hash :binding-hash]) :driver data/driver-id)]
     (owner-ports (assoc (checked-runtime plan runtime) :plan plan :identity identity))))
 
 (defn driver
   "Build from a compiled spec and trusted reviewed glue table. When a
    projection is supplied it is compared in full, not trusted for dispatch.
 
-   Runtime: {:leaves {effect (fn [intent done!] ...)} :failure-paths
-   {transition {:transition internal-pure-id :input edn}} :timeout-ns positive
-   :clock optional-monotonic-nanoTime-fn}. A trusted leaf reports :ack,
-   :failure (definitely not applied) or :ambiguous using its own done!.
+   Runtime: {:leaves {effect (fn [intent done!] ...)} :timeout-ns positive}, and
+   optionally :clock (monotonic nanoTime fn), :report (fn [row], called for each
+   :failure, :ambiguous, :expired and :unreported row) and :redact-refused
+   (fn [input], what the journal keeps of a refused input). A trusted leaf
+   reports :ack, :failure (definitely not applied) or :ambiguous using its own
+   done!. Failure routes come from the reviewed table, never from here.
 
    Give application callers only :port; give an independently serviced
-   worker/timer the :runtime controls. One in-flight intent, no retries."
+   worker/timer the :runtime controls, or use hive-domain.glue.host, which
+   runs both. One in-flight intent, no retries."
   ([spec table runtime] (make-driver (glue/derive-plan spec table) runtime))
   ([spec table projection runtime] (make-driver (glue/derive-plan spec table projection) runtime)))

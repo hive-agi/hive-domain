@@ -21,7 +21,15 @@ clojure -J-Xmx3g -M:dev:test-tla:test-kernel:recife-test \
   -m hive-domain.workspace prove box-office
 ```
 
-`prove` prints some technical lines and ends with `OK 1 module(s) verified`. It
+`prove` prints some technical lines and ends with these two:
+
+<!-- prove: the end of the run -->
+```text
+OK 1 module(s) verified
+NO EVIDENCE box-office: :tickets/total-is-seats-times-price :nonlinear-product
+```
+
+The second line names the law that nothing could prove or check, and why. `prove` also
 writes `src/box-office.evidence.edn` (the evidence bundle) and
 `src/certificates/` (the proofs). The bundle is long. This prints a short view
 of it:
@@ -49,11 +57,12 @@ total-is-seats-times-price: unproven, no evidence
 | `failed` | The model checker found a way to break the law. The bundle keeps the way. | |
 
 `total-is-seats-times-price` is `unproven` because it multiplies two values.
-hive-domain does not give such a law to the prover. `prove` still ends with `OK`:
+hive-domain does not give such a law to the prover. `prove` still says `OK`:
 it fails when the machine breaks a law, or when no law at all has evidence. One open
 law beside others does not make it fail. If a law must have evidence, write
 `:assurance :proven` (or `:model-checked`, or `:tested`) in the law. Then `prove`
-fails until the law has it.
+fails until the law has it. An invariant has it when it is proven on every machine that
+lists it, also when it is false for a value that no machine reaches.
 
 `prove` never answers `tested`, because it does not run your code. The example
 [evidence.clj](../hive_domain/examples/evidence.clj) shows how to run a test and
@@ -71,17 +80,18 @@ Add this law to `:laws`, and its name to the `:invariants` of the machine:
      :assert [:> [:get [:var :state] :free] 0]}
 ```
 
-Run `prove` again. Now it ends with `FAILED box-office` and exit code 1. The
+Run `prove` again. Now it says `FAILED box-office`, with exit code 1. The
 short view shows where the law breaks:
 
 <!-- prove: the summary with the false law -->
 ```text
 never-sold-out: failed, broken after 5 steps, in {:free 0, :sold 5}
-seats-add-up: model-checked, holds in the model, 6 states visited
+seats-add-up: proven, 2 proofs checked by the kernel
 sold-out-in-the-end: model-checked, holds in the model, 6 states visited
 total-is-seats-times-price: unproven, no evidence
 ```
 
-`seats-add-up` is no longer `proven`. The proof of one law may assume the other laws
-of the machine, so it counts only when those are proven too. A false law beside it
-takes the proof away.
+`seats-add-up` is still `proven`. The proof of one law may assume the other laws of
+the machine, so it counts only when those are proven too. When one of them is not,
+`prove` tries the others again without it. `seats-add-up` does not need the false law.
+A law whose proof does need it is not `proven`.

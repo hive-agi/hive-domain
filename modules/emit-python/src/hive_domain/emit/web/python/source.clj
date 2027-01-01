@@ -185,8 +185,9 @@
     "  Invalid(part, problem)  part is transition, state, input or next"
     "The transitions, each also a function with the same answer:"]
    (map transition-line transitions)
-   ["For a transition t, t_refusal answers the Refusal or None, and t_enabled a bool."
-    "Those two and the invariants expect values of their types."
+   ["For a transition t, t_refusal answers the Refusal or None, and t_enabled a bool,"
+    "False for a state or an input outside its type. t_refusal and the invariants"
+    "expect values of their types."
     ""
     (str (:validate-name state-record) " and its siblings answer None for a value of the type, else")
     "the first Problem, so None is the good answer. A type is exact: neither True nor"
@@ -367,10 +368,20 @@
                       checks)
                  ["return None"])))
 
-(defn- enabled-text [state-record {:keys [id refusal-name enabled-name input-record]}]
+(defn- enabled-text
+  "True only for values of the types: a guard that does not read the input would
+   hold for a missing one, and one that reads it would raise."
+  [state-record {:keys [id refusal-name enabled-name input-record]}]
   (function (str enabled-name (parameters state-record input-record) " -> bool")
-            (str "True when the guard of " (names/keyword-text id) " holds.")
-            (str "return " refusal-name "(state, input) is None")))
+            (str "True when the guard of " (names/keyword-text id)
+                 " holds. False for a value outside its type.")
+            "return ("
+            (names/lines
+             (map #(str "    " %)
+                  [(str (:validate-name state-record) "(state) is None")
+                   (str "and " (:validate-name input-record) "(input) is None")
+                   (str "and " refusal-name "(state, input) is None")]))
+            ")"))
 
 (defn- after-text
   "The state the updates of a transition make from `state`."
